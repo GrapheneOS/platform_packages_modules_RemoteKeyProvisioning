@@ -19,6 +19,7 @@ package com.android.rkpdapp.service;
 import android.content.Context;
 import android.os.IBinder;
 import android.os.RemoteException;
+import android.os.ServiceSpecificException;
 import android.os.Trace;
 import android.util.Log;
 import androidx.annotation.GuardedBy;
@@ -194,7 +195,10 @@ public final class RegistrationBinder extends IRegistration.Stub {
             mThreadPool.execute(() -> {
                 try {
                     fetchGeekAndProvisionKeys(metrics);
-                } catch (CborException | RkpdException | InterruptedException e) {
+                } catch (CborException
+                        | RkpdException
+                        | InterruptedException
+                        | ServiceSpecificException e) {
                     Log.e(TAG, "Error provisioning keys", e);
                 }
             });
