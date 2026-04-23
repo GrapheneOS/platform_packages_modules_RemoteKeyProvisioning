@@ -152,8 +152,7 @@ public class WidevineProvisioner extends Worker {
      * @return A Result indicating whether the attempt succeeded, failed, or should be retried.
      */
     public Result provisionWidevine() {
-        try {
-            final MediaDrm drm = new MediaDrm(WIDEVINE_UUID);
+        try (MediaDrm drm = new MediaDrm(WIDEVINE_UUID)) {
             final String provisioningModel = drm.getPropertyString(PROVISIONING_MODEL_PROPERTY);
             final boolean isSigma = provisioningModel.equals(PROVISIONING_MODEL_SIGMA);
             if (isSigma && !Flags.enableWidevineMultipleRoundTrips()) {
