@@ -26,7 +26,6 @@ import android.annotation.SystemApi;
  * implementation-specific binary key blobs and binary X.509 certificate chains.
  *
  * @see RegistrationProxy#getKeyAsync
- * @hide
  */
 @SystemApi(client = SYSTEM_SERVER)
 public class RemotelyProvisionedKey {

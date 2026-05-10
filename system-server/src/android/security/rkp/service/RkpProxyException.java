@@ -28,7 +28,6 @@ import java.lang.annotation.Retention;
 
 /**
  * Represents an error that occurred while calling into rkpd-hosted service(s).
- * @hide
  */
 @SystemApi(client = SYSTEM_SERVER)
 public final class RkpProxyException extends Exception {

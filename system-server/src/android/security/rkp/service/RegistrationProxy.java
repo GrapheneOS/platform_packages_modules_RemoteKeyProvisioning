@@ -61,8 +61,6 @@ import java.util.stream.Collectors;
  * provisioning. System server cannot call into rkpdapp directly, as it is contained in a mainline
  * module, and as such cannot expose stable AIDL. Instead, this wrapper code is exposed as a
  * stable SYSTEM_SERVER API. The AIDL details are hidden by this class.
- *
- * @hide
  */
 @SystemApi(client = SYSTEM_SERVER)
 public class RegistrationProxy {
