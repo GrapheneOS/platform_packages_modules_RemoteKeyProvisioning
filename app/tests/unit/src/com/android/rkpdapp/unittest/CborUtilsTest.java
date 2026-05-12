@@ -43,6 +43,7 @@ import co.nstant.in.cbor.model.UnicodeString;
 import co.nstant.in.cbor.model.UnsignedInteger;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.RkpdException;
+import com.android.rkpdapp.testutil.SystemPropertySetter;
 import com.android.rkpdapp.utils.CborUtils;
 import com.android.rkpdapp.utils.Settings;
 import java.io.ByteArrayInputStream;
@@ -222,44 +223,44 @@ public class CborUtilsTest {
         Context context = ApplicationProvider.getApplicationContext();
         Settings.generateAndSetId(context);
         final String hostname = "some-hostname.com";
-        SystemProperties.set("remote_provisioning.hostname", hostname);
+        try (SystemPropertySetter ignored = SystemPropertySetter.setHostname(hostname)) {
+            byte[] cbor = CborUtils.buildProvisioningInfo(context);
+            DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
 
-        byte[] cbor = CborUtils.buildProvisioningInfo(context);
-        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+            assertEquals(MajorType.MAP, dataItem.getMajorType());
+            Map info = (Map) dataItem;
 
-        assertEquals(MajorType.MAP, dataItem.getMajorType());
-        Map info = (Map) dataItem;
-
-        assertEquals(4, info.getKeys().size());
-        assertEquals(new UnicodeString(Build.FINGERPRINT),
-                info.get(new UnicodeString("fingerprint")));
-        assertEquals(new UnsignedInteger(Settings.getId(context)),
-                info.get(new UnicodeString("id")));
-        assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
-                info.get(new UnicodeString("version")));
-        assertEquals(new UnicodeString(hostname),
-                info.get(new UnicodeString("default_hostname")));
+            assertEquals(4, info.getKeys().size());
+            assertEquals(new UnicodeString(Build.FINGERPRINT),
+                    info.get(new UnicodeString("fingerprint")));
+            assertEquals(new UnsignedInteger(Settings.getId(context)),
+                    info.get(new UnicodeString("id")));
+            assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
+                    info.get(new UnicodeString("version")));
+            assertEquals(new UnicodeString(hostname),
+                    info.get(new UnicodeString("default_hostname")));
+        }
     }
 
     @Test
     public void testBuildProvisioningInfoNoHostname() throws CborException {
         Context context = ApplicationProvider.getApplicationContext();
         Settings.generateAndSetId(context);
-        SystemProperties.set("remote_provisioning.hostname", ""); // Clear.
+        try (SystemPropertySetter ignored = SystemPropertySetter.setHostname("")) {
+            byte[] cbor = CborUtils.buildProvisioningInfo(context);
+            DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
 
-        byte[] cbor = CborUtils.buildProvisioningInfo(context);
-        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+            assertEquals(MajorType.MAP, dataItem.getMajorType());
+            Map info = (Map) dataItem;
 
-        assertEquals(MajorType.MAP, dataItem.getMajorType());
-        Map info = (Map) dataItem;
-
-        assertEquals(3, info.getKeys().size());
-        assertEquals(new UnicodeString(Build.FINGERPRINT),
-                info.get(new UnicodeString("fingerprint")));
-        assertEquals(new UnsignedInteger(Settings.getId(context)),
-                info.get(new UnicodeString("id")));
-        assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
-                info.get(new UnicodeString("version")));
-        assertNull(info.get(new UnicodeString("default_hostname")));
+            assertEquals(3, info.getKeys().size());
+            assertEquals(new UnicodeString(Build.FINGERPRINT),
+                    info.get(new UnicodeString("fingerprint")));
+            assertEquals(new UnsignedInteger(Settings.getId(context)),
+                    info.get(new UnicodeString("id")));
+            assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
+                    info.get(new UnicodeString("version")));
+            assertNull(info.get(new UnicodeString("default_hostname")));
+        }
     }
 }
