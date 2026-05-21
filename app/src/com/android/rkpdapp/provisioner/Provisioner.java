@@ -17,6 +17,7 @@
 package com.android.rkpdapp.provisioner;
 
 import android.content.Context;
+import android.os.Process;
 import android.os.RemoteException;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -55,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Provides an easy package to run the provisioning process from start to finish, interfacing
@@ -63,7 +65,7 @@ import java.util.Optional;
  */
 public class Provisioner {
     private static final String TAG = "RkpdProvisioner";
-    private static final Object provisionKeysLock = new Object();
+    private static final ReentrantLock provisionKeysLock = new ReentrantLock();
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
     private static final String KEY_ALIAS_PREFIX = "rkpd_post_provisioning_test_key";
 
@@ -76,6 +78,27 @@ public class Provisioner {
         mContext = applicationContext;
         mKeyDao = keyDao;
         mIsAsync = isAsync;
+    }
+
+    public interface AutoCloseableLock extends AutoCloseable {
+        // Purposefully does not declare a checked exception like AutoCloseable since
+        // ReentrantLock.unlock() does not declare a checked exception.
+        @Override
+        public void close();
+    }
+
+    /**
+     * Holds a lock, preventing any new provisioning from proceeding.
+     * The returned object must be closed for Provisioner to perform any future work.
+     */
+    public static AutoCloseableLock lock() {
+        provisionKeysLock.lock();
+        return new AutoCloseableLock() {
+            @Override
+            public void close() {
+                provisionKeysLock.unlock();
+            }
+        };
     }
 
     /**
@@ -94,7 +117,7 @@ public class Provisioner {
      */
     public void provisionKeys(ProvisioningAttempt metrics, SystemInterface systemInterface,
             GeekResponse geekResponse) throws CborException, RkpdException, InterruptedException {
-        synchronized (provisionKeysLock) {
+        try (AutoCloseableLock lock = lock()) {
             int keysRequired = calculateKeysRequired(metrics, systemInterface.getServiceName());
             Log.i(TAG, "Requested number of keys for provisioning: " + keysRequired);
             if (keysRequired == 0) {
@@ -110,11 +133,42 @@ public class Provisioner {
             List<ProvisionedKey> keys =
                     associateCertsWithKeys(certChains, keysGenerated, systemInterface,
                             geekResponse.requestId, metrics);
+            int keyCount = keys.size();
+            if (Flags.enableFeedbackLoop() && !keys.isEmpty()) {
+                // We're testing whether or not the generated keys and fetched certs are valid
+                // before committing them to the database. To avoid callers potentially using
+                // invalid keys or using up all of the keys before our test can run, we first insert
+                // a single key that is pre-assigned to the rkpd app. If our test does not fail,
+                // we'll then insert the rest of the keys.
+                ProvisionedKey testKey = keys.remove(keys.size() - 1);
+                testKey.clientUid = Settings.KEYSTORE_SERVICE_UID;
+                testKey.keyId = Process.myUid();
+                // Cleanup might have failed so ensure the key assigned to rkpd is one we just
+                // fetched.
+                mKeyDao.insertOrUpdateKey(testKey);
+                try {
+                    generateAttestationCertificate(
+                            certChains, geekResponse.requestId, metrics, systemInterface);
+                } catch (Exception e) {
+                    Log.e(
+                            TAG,
+                            "Error generating attestation certificate for feedback loop. Error was"
+                                + " reported to the server and keys from this batch will not be"
+                                + " used.",
+                            e);
+                    mKeyDao.deleteKey(testKey.keyBlob);
+                    throw e;
+                }
+
+                // If we reach here, the attestation certificate generation succeeded, so we can
+                // un-assign the test key and put it back in the pool of keys to be assigned.
+                testKey.clientUid = null;
+                testKey.keyId = null;
+                mKeyDao.updateKey(testKey);
+            }
 
             mKeyDao.insertKeys(keys);
-            generateAttestationCertificate(certChains, keys, geekResponse.requestId, metrics,
-                    systemInterface);
-            Log.i(TAG, "Total provisioned keys: " + keys.size());
+            Log.i(TAG, "Total provisioned keys: " + keyCount);
         }
 
         metrics.setStatus(ProvisioningAttempt.Status.KEYS_SUCCESSFULLY_PROVISIONED);
@@ -126,7 +180,7 @@ public class Provisioner {
     }
 
     private void generateAttestationCertificate(
-            List<byte[]> certChains, List<ProvisionedKey> keys, String requestId,
+            List<byte[]> certChains, String requestId,
             ProvisioningAttempt metrics, SystemInterface systemInterface)
             throws RkpdException, InterruptedException {
         if (!Flags.enableFeedbackLoop()) {
@@ -152,11 +206,10 @@ public class Provisioner {
             return;
         }
 
-        byte[] rawPublicKey;
         try {
             Certificate[] attestationCertChain = generateAttestationCertificate(
                     keystore, keyAlias, systemInterface.getHalInstanceName());
-            rawPublicKey = getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
+            getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
         } catch (Exception e) {
             if (e instanceof RkpdException rkpdException && rkpdException.getErrorCode() ==
                     RkpdException.ErrorCode.TRANSIENT_ERROR) {
@@ -170,9 +223,6 @@ public class Provisioner {
                             ConfirmCertificates.Status.WARNING);
                 return;
             }
-            Log.e(TAG, "Error generating attestation certificate. Reporting to the server"
-                    + " and deleting provisioned keys from this batch.", e);
-            mKeyDao.deleteKeys(keys);
             new ServerInterface(mContext, mIsAsync)
                 .confirmCertificatesWithException(
                         Optional.of(systemInterface),
@@ -183,8 +233,6 @@ public class Provisioner {
                         ConfirmCertificates.Status.ERROR);
             throw e;
         }
-        // Successfully generated attestation certificate, unassign and make available for reuse.
-        mKeyDao.UnassignPublicKey(rawPublicKey);
     }
 
     /**

@@ -96,6 +96,13 @@ public final class RegistrationBinder extends IRegistration.Stub {
         final Instant minExpiry = Instant.now().plus(MIN_KEY_LIFETIME);
         mProvisionedKeyDao.deleteExpiringKeys(minExpiry);
 
+        // While it's logical anyways for performance reasons, this lookup for an existing assigned
+        // key must be done before we attempt to provision any new keys because Provisioner may
+        // have pre-assigned a key to the RKPD app for validating new certs. Falling through to
+        // provisioning again would result in a deadlock on the global provisioning lock. Ideally we
+        // could detect this case and throw an exception before we deadlock, but our integration
+        // tests result in calls from Keystore that look identical to the feedback loop calls from
+        // Provisioner.
         ProvisionedKey assignedKey = mProvisionedKeyDao.getKeyForClientAndIrpc(
                 mSystemInterface.getServiceName(), mClientUid, keyId);
 

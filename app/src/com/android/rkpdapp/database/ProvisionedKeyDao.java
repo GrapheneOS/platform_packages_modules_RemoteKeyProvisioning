@@ -19,6 +19,7 @@ package com.android.rkpdapp.database;
 import androidx.room.Dao;
 import androidx.room.Delete;
 import androidx.room.Insert;
+import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
 import androidx.room.Transaction;
 import androidx.room.Update;
@@ -43,6 +44,17 @@ public abstract class ProvisionedKeyDao {
      */
     @Update
     public abstract void updateKey(ProvisionedKey key);
+
+    /**
+     * Insert or update a key into the database.
+     *
+     * Note that this is not the same as RoomDB's @Upsert, as that
+     * does not handle conflicts on the unique constraint of the primary key.
+     * This method can be used to create a transactional update to an assigned
+     * key to replace it with a fresh key.
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    public abstract void insertOrUpdateKey(ProvisionedKey key);
 
     /**
      * Gets all the keys in the database.
@@ -134,13 +146,6 @@ public abstract class ProvisionedKeyDao {
     @Query("SELECT * FROM provisioned_keys"
             + " WHERE client_uid = :clientUid AND irpc_hal = :irpcHal AND key_id = :keyId")
     public abstract ProvisionedKey getKeyForClientAndIrpc(String irpcHal, int clientUid, int keyId);
-
-    /**
-     * Un-assigns a specific key from the database by public key, making it available for reuse.
-     */
-    @Query("UPDATE provisioned_keys SET client_uid = NULL, key_id = NULL"
-            + " WHERE public_key = :publicKey")
-    public abstract void UnassignPublicKey(byte[] publicKey);
 
     /**
      * Stores the upgraded key blob.

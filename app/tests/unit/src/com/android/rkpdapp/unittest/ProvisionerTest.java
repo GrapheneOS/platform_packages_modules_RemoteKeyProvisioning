@@ -30,6 +30,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import android.content.Context;
+import android.os.Process;
 import android.os.RemoteException;
 import android.platform.test.annotations.RequiresFlagsDisabled;
 import android.platform.test.annotations.RequiresFlagsEnabled;
@@ -117,11 +118,13 @@ public class ProvisionerTest {
     }
 
     @Before
-    public void setUp() {
+    public void setUp() throws Exception {
         Settings.clearPreferences(sContext);
 
         mKeyDao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
-        mKeyDao.deleteAllKeys();
+        try(AutoCloseable lock = Provisioner.lock()) {
+            mKeyDao.deleteAllKeys();
+        }
 
         mProvisioner = new Provisioner(sContext, mKeyDao, false);
     }
@@ -1004,13 +1007,15 @@ public class ProvisionerTest {
                                 KeyStore keystore, String keyAlias,
                                 String halInstanceName)
                                 throws RkpdException {
-                            // Before generating the attestation certificate, assign the key to a
-                            // fake client. This is to simulate the key being used by a client.
-                            ProvisionedKey key = mKeyDao.getOrAssignKey(
-                                    halInstanceName, Instant.now(), 123, 456);
+
+                            // Ensure that the provisioner has inserted a key into the DB and
+                            // assigned it to rkpd. Later, we'll ensure it was unassigned.
+                            List<ProvisionedKey> keys = mKeyDao.getAllKeys();
+                            assertThat(keys).hasSize(1);
+                            ProvisionedKey key = keys.get(0);
                             assertThat(key).isNotNull();
-                            assertThat(key.clientUid).isEqualTo(123);
-                            assertThat(key.keyId).isEqualTo(456);
+                            assertThat(key.clientUid).isEqualTo(Settings.KEYSTORE_SERVICE_UID);
+                            assertThat(key.keyId).isEqualTo(Process.myUid());
 
                             // Now, generate the attestation certificate. The second certificate
                             // in the chain is the RKP cert, which should be the same as the
