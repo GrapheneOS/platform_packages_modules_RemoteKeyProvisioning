@@ -148,7 +148,11 @@ public class Provisioner {
                 mKeyDao.insertOrUpdateKey(testKey);
                 try {
                     generateAttestationCertificate(
-                            certChains, geekResponse.requestId, metrics, systemInterface);
+                            testKey.publicKey,
+                            certChains,
+                            geekResponse.requestId,
+                            metrics,
+                            systemInterface);
                 } catch (Exception e) {
                     Log.e(
                             TAG,
@@ -180,7 +184,7 @@ public class Provisioner {
     }
 
     private void generateAttestationCertificate(
-            List<byte[]> certChains, String requestId,
+            byte[] expectedAttestationPublicKey, List<byte[]> certChains, String requestId,
             ProvisioningAttempt metrics, SystemInterface systemInterface)
             throws RkpdException, InterruptedException {
         if (!Flags.enableFeedbackLoop()) {
@@ -209,7 +213,15 @@ public class Provisioner {
         try {
             Certificate[] attestationCertChain = generateAttestationCertificate(
                     keystore, keyAlias, systemInterface.getHalInstanceName());
-            getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
+            byte[] actualAttestationPublicKey =
+                    getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
+
+            if (!Arrays.equals(expectedAttestationPublicKey, actualAttestationPublicKey)) {
+                throw new RkpdException(
+                        RkpdException.ErrorCode.INTERNAL_ERROR,
+                        "RKP certificate public key does not match expected"
+                            + " public key.");
+            }
         } catch (Exception e) {
             if (e instanceof RkpdException rkpdException && rkpdException.getErrorCode() ==
                     RkpdException.ErrorCode.TRANSIENT_ERROR) {

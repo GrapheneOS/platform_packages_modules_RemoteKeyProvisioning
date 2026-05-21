@@ -710,6 +710,70 @@ public class ProvisionerTest {
 
     @Test
     @RequiresFlagsEnabled({Flags.FLAG_ENABLE_FEEDBACK_LOOP, Flags.FLAG_REPORT_DEVICE_RESET})
+    public void testAttestationKeyMismatchTriggersConfirmCertificatesAndDeletesKeys()
+            throws Exception {
+        Array cborCertChains =
+                new Array()
+                        .add(new ByteString(ROOT_CERT.getEncoded())) // shared chain
+                        .add(
+                                new Array() // unique chains
+                                        .add(new ByteString(TEST_CERT_1.getEncoded())));
+        String base64Encoded =
+                Base64.encodeToString(CborUtils.encodeCbor(cborCertChains), Base64.DEFAULT);
+        FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
+        try (FakeRkpServer server =
+                new FakeRkpServer(
+                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        signCertsResponse,
+                        FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
+            Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
+            ProvisioningAttempt atom = ProvisioningAttempt.createScheduledAttemptMetrics(sContext);
+            SystemInterface mockSystem = mock(SystemInterface.class);
+            doReturn(1).when(mockSystem).getBatchSize();
+            RkpKey rkpKey =
+                    new RkpKey(FAKE_RKP_KEY_BLOB_1, new byte[0], null, "hal", RAW_PUBLIC_KEY1);
+            doReturn(rkpKey).when(mockSystem).generateKey(eq(atom));
+            doReturn(new byte[1])
+                    .when(mockSystem)
+                    .generateCsr(eq(atom), notNull(), notNull(), any(Context.class));
+            doReturn("strongbox").when(mockSystem).getHalInstanceName();
+
+            GeekResponse geekResponse = new GeekResponse();
+            geekResponse.setChallenge(new byte[1]);
+
+            X509Certificate mismatchedLeafCert =
+                    Utils.signPublicKey(TEST_KEY_2, generateEcdsaKeyPair().getPublic());
+
+            Provisioner testProvisioner =
+                    new Provisioner(sContext, mKeyDao, false) {
+                        @Override
+                        protected Certificate[] generateAttestationCertificate(
+                                KeyStore keystore, String keyAlias, String halInstanceName)
+                                throws RkpdException {
+                            assertThat(mKeyDao.getAllKeys()).isNotEmpty();
+                            // Generate mismatch by returning TEST_CERT_2 instead of TEST_CERT_1
+                            return new Certificate[] {mismatchedLeafCert, TEST_CERT_2, ROOT_CERT};
+                        }
+                    };
+
+            RkpdException e =
+                    assertThrows(
+                            RkpdException.class,
+                            () -> testProvisioner.provisionKeys(atom, mockSystem, geekResponse));
+
+            assertThat(e.getErrorCode()).isEqualTo(RkpdException.ErrorCode.INTERNAL_ERROR);
+            assertThat(e)
+                    .hasMessageThat()
+                    .contains("RKP certificate public key does not match expected");
+            // Confirm that confirmCertificates was called.
+            assertThat(server.getCapturedUri()).contains(":confirmCertificates");
+            // Verify that the keys were deleted.
+            assertThat(mKeyDao.getAllKeys()).isEmpty();
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled({Flags.FLAG_ENABLE_FEEDBACK_LOOP, Flags.FLAG_REPORT_DEVICE_RESET})
     public void
         testGenerateAttestationCertificateTransientFailureTriggersConfirmCertificatesAndKeepsKeys()
             throws Exception {
