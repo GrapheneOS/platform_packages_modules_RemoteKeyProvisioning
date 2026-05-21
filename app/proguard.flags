@@ -6,6 +6,9 @@
 -keep class com.android.rkpdapp.provisioner.PeriodicProvisioner {
   public static java.lang.AutoCloseable lock();
 }
+-keep class com.android.rkpdapp.provisioner.Provisioner {
+  public static java.lang.AutoCloseable lock();
+}
 
 # Required for tests that use Mockito's thenThrow with checked exceptions.
 -keepattributes Exceptions

@@ -84,7 +84,9 @@ public class RegistrationBinderStressTest {
 
         mIrpcHal = ServiceManagerInterface.getInstance(SERVICE);
         mKeyDao = RkpdDatabase.getDatabase(mContext).provisionedKeyDao();
-        mKeyDao.deleteAllKeys();
+        try (AutoCloseable provisionerLock = Provisioner.lock()) {
+            mKeyDao.deleteAllKeys();
+        }
     }
 
     private RegistrationBinder createRegistrationBinder() {
@@ -153,9 +155,13 @@ public class RegistrationBinderStressTest {
                     ProvisionedKey key = mKeyDao.getKeyForClientAndIrpc(mIrpcHal.getServiceName(),
                             Process.myUid(), keyId);
                     if (key != null) {
-                        key.keyId = null;
-                        key.clientUid = null;
-                        mKeyDao.updateKey(key);
+                        try (AutoCloseable provisionerLock = Provisioner.lock()) {
+                            key.keyId = null;
+                            key.clientUid = null;
+                            mKeyDao.updateKey(key);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
                     }
                 }
             });

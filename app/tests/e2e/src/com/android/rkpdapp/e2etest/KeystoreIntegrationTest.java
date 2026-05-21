@@ -49,6 +49,7 @@ import com.android.rkpdapp.interfaces.ServerInterface;
 import com.android.rkpdapp.interfaces.ServiceManagerInterface;
 import com.android.rkpdapp.interfaces.SystemInterface;
 import com.android.rkpdapp.provisioner.PeriodicProvisioner;
+import com.android.rkpdapp.provisioner.Provisioner;
 import com.android.rkpdapp.testutil.FakeRkpServer;
 import com.android.rkpdapp.testutil.SystemInterfaceSelector;
 import com.android.rkpdapp.testutil.SystemPropertySetter;
@@ -154,7 +155,7 @@ public class KeystoreIntegrationTest {
         mKeyDao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
         mKeyStore = KeyStore.getInstance("AndroidKeyStore");
         mKeyStore.load(null);
-        mKeyDao.deleteAllKeys();
+        deleteAllKeys();
 
         SystemInterface systemInterface =
                 SystemInterfaceSelector.getSystemInterfaceForServiceName(mServiceName);
@@ -167,7 +168,7 @@ public class KeystoreIntegrationTest {
 
         if (mKeyDao != null) {
             mKeyStore.deleteEntry(getTestKeyAlias());
-            mKeyDao.deleteAllKeys();
+            deleteAllKeys();
         }
 
         ServiceManagerInterface.setInstances(null);
@@ -245,8 +246,10 @@ public class KeystoreIntegrationTest {
 
         ProvisionedKey oldAttestationKey = mKeyDao.getKeyForClientAndIrpc(mServiceName,
                 Process.KEYSTORE_UID, Process.myUid());
-        oldAttestationKey.expirationTime = Instant.now().minusSeconds(60);
-        mKeyDao.updateKey(oldAttestationKey);
+        try (AutoCloseable lock = Provisioner.lock()) {
+            oldAttestationKey.expirationTime = Instant.now().minusSeconds(60);
+            mKeyDao.updateKey(oldAttestationKey);
+        }
 
         createKeystoreKeyAndVerifyAttestationKeyAssigned();
 
@@ -313,20 +316,28 @@ public class KeystoreIntegrationTest {
 
     @Test
     public void testRetryableRkpError() throws Exception {
-        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.INTERNAL_ERROR,
-                FakeRkpServer.Response.INTERNAL_ERROR)) {
-            Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
-            Settings.setMaxRequestTime(sContext, 100);
-            createKeystoreKeyBackedByRkp();
-            Assert.fail("Expected a keystore exception");
-        } catch (ProviderException e) {
-            assertThat(e).hasCauseThat().isInstanceOf(KeyStoreException.class);
-            KeyStoreException keyStoreException = (KeyStoreException) e.getCause();
-            assertThat(keyStoreException.getErrorCode())
-                    .isEqualTo(ResponseCode.OUT_OF_KEYS_TRANSIENT_ERROR);
-            assertThat(keyStoreException.isTransientFailure()).isTrue();
-            assertThat(keyStoreException.getRetryPolicy())
-                    .isEqualTo(KeyStoreException.RETRY_WITH_EXPONENTIAL_BACKOFF);
+        // This test relies on the database actually being empty when keystore calls rkpd because
+        // if it isn't then we never make a network call to fetchGeekAndUpdate and fail. Holding the
+        // provisioner lock for the duration of the test only works because this test doesn't
+        // actually get to a provisioner.
+        try (AutoCloseable lock = Provisioner.lock()) {
+            mKeyDao.deleteAllKeys();
+
+            try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.INTERNAL_ERROR,
+                    FakeRkpServer.Response.INTERNAL_ERROR)) {
+                Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
+                Settings.setMaxRequestTime(sContext, 100);
+                createKeystoreKeyBackedByRkp();
+                Assert.fail("Expected a keystore exception");
+            } catch (ProviderException e) {
+                assertThat(e).hasCauseThat().isInstanceOf(KeyStoreException.class);
+                KeyStoreException keyStoreException = (KeyStoreException) e.getCause();
+                assertThat(keyStoreException.getErrorCode())
+                        .isEqualTo(ResponseCode.OUT_OF_KEYS_TRANSIENT_ERROR);
+                assertThat(keyStoreException.isTransientFailure()).isTrue();
+                assertThat(keyStoreException.getRetryPolicy())
+                        .isEqualTo(KeyStoreException.RETRY_WITH_EXPONENTIAL_BACKOFF);
+            }
         }
     }
 
@@ -540,6 +551,12 @@ public class KeystoreIntegrationTest {
             // Anything else would be unknown, and we should allow our testing
             // to make noise in that case.
             return !(e instanceof UnknownHostException);
+        }
+    }
+
+    private void deleteAllKeys() throws Exception {
+        try (AutoCloseable provisionerLock = Provisioner.lock()) {
+            mKeyDao.deleteAllKeys();
         }
     }
 }
