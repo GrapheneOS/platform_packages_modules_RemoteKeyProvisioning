@@ -20,6 +20,7 @@ import static android.annotation.SystemApi.Client.SYSTEM_SERVER;
 
 import static java.lang.annotation.RetentionPolicy.SOURCE;
 
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
@@ -59,7 +60,7 @@ public final class RkpProxyException extends Exception {
      */
     public static final int ERROR_PERMANENT = 3;
 
-    /** @hide */
+    @Hide
     @Retention(SOURCE)
     @IntDef(prefix = {"ERROR_"},
             value = {ERROR_UNKNOWN,
