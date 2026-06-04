@@ -217,10 +217,19 @@ public class Provisioner {
                     getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
 
             if (!Arrays.equals(expectedAttestationPublicKey, actualAttestationPublicKey)) {
+                // Our chain is guaranteed to be at least 2 in length here
+                // because of the checks in getRkpRawPublicKeyFromAttestationCertChain().
+                X509Certificate leaf = (X509Certificate) attestationCertChain[0];
+                X509Certificate root =
+                        (X509Certificate) attestationCertChain[attestationCertChain.length - 1];
+                String chainInfo = "Chain length: " + attestationCertChain.length
+                        + ", Root issuer: " + root.getIssuerX500Principal().getName()
+                        + ", Leaf issuer: " + leaf.getIssuerX500Principal().getName()
+                        + ", Leaf subject: " + leaf.getSubjectX500Principal().getName();
                 throw new RkpdException(
                         RkpdException.ErrorCode.INTERNAL_ERROR,
                         "RKP certificate public key does not match expected"
-                            + " public key.");
+                            + " public key. " + chainInfo);
             }
         } catch (Exception e) {
             if (e instanceof RkpdException rkpdException && rkpdException.getErrorCode() ==
