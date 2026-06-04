@@ -50,6 +50,7 @@ import com.android.rkpdapp.database.RkpKey;
 import com.android.rkpdapp.database.RkpdDatabase;
 import com.android.rkpdapp.interfaces.SystemInterface;
 import com.android.rkpdapp.metrics.ProvisioningAttempt;
+import com.android.rkpdapp.provisioner.PeriodicProvisioner;
 import com.android.rkpdapp.provisioner.Provisioner;
 import com.android.rkpdapp.testutil.FakeRkpServer;
 import com.android.rkpdapp.utils.CborUtils;
@@ -108,6 +109,7 @@ public class ProvisionerTest {
     private static Context sContext;
     private Provisioner mProvisioner;
     private ProvisionedKeyDao mKeyDao;
+    private AutoCloseable mPeriodicProvisionerLock;
 
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
@@ -119,6 +121,7 @@ public class ProvisionerTest {
 
     @Before
     public void setUp() throws Exception {
+        mPeriodicProvisionerLock = PeriodicProvisioner.lock();
         Settings.clearPreferences(sContext);
 
         mKeyDao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
@@ -130,8 +133,13 @@ public class ProvisionerTest {
     }
 
     @After
-    public void tearDown() {
+    public void tearDown() throws Exception {
         Settings.clearPreferences(sContext);
+
+        if (mPeriodicProvisionerLock != null) {
+            mPeriodicProvisionerLock.close();
+            mPeriodicProvisionerLock = null;
+        }
     }
 
     @Test
