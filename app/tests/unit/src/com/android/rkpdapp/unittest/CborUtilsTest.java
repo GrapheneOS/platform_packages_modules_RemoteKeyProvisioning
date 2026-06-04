@@ -21,8 +21,14 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.SystemProperties;
 import android.platform.test.annotations.Presubmit;
@@ -235,10 +241,9 @@ public class CborUtilsTest {
                     info.get(new UnicodeString("fingerprint")));
             assertEquals(new UnsignedInteger(Settings.getId(context)),
                     info.get(new UnicodeString("id")));
-            assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
-                    info.get(new UnicodeString("version")));
             assertEquals(new UnicodeString(hostname),
                     info.get(new UnicodeString("default_hostname")));
+            assertVersionStartsWithCompileSdk(info, context);
         }
     }
 
@@ -258,9 +263,72 @@ public class CborUtilsTest {
                     info.get(new UnicodeString("fingerprint")));
             assertEquals(new UnsignedInteger(Settings.getId(context)),
                     info.get(new UnicodeString("id")));
-            assertEquals(new UnsignedInteger(context.getApplicationInfo().compileSdkVersion),
-                    info.get(new UnicodeString("version")));
             assertNull(info.get(new UnicodeString("default_hostname")));
+            assertVersionStartsWithCompileSdk(info, context);
         }
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_correctApexVersion() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        PackageManager mockPackageManager = mock(PackageManager.class);
+        PackageInfo mockPackageInfo = new PackageInfo();
+        mockPackageInfo.setLongVersionCode(42L);
+
+        doReturn("com.android.rkpdapp").when(context).getPackageName();
+        doReturn(mockPackageManager).when(context).getPackageManager();
+        doReturn(mockPackageInfo)
+                .when(mockPackageManager)
+                .getPackageInfo(eq("com.android.rkpd"), eq(PackageManager.MATCH_APEX));
+
+        Settings.generateAndSetId(context);
+        byte[] cbor = CborUtils.buildProvisioningInfo(context);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
+
+        assertEquals(new UnsignedInteger(42), info.get(new UnicodeString("version")));
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_noRkpdInPackageName() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        doReturn("com.example.app").when(context).getPackageName();
+
+        Settings.generateAndSetId(context);
+        byte[] cbor = CborUtils.buildProvisioningInfo(context);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
+
+        assertVersionStartsWithCompileSdk(info, context);
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_prebuiltApexVersion() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        PackageManager mockPackageManager = mock(PackageManager.class);
+        PackageInfo mockPackageInfo = new PackageInfo();
+        mockPackageInfo.setLongVersionCode(99L);
+
+        doReturn("com.prebuilt.android.rkpdapp").when(context).getPackageName();
+        doReturn(mockPackageManager).when(context).getPackageManager();
+        doReturn(mockPackageInfo)
+                .when(mockPackageManager)
+                .getPackageInfo(eq("com.prebuilt.android.rkpd"), eq(PackageManager.MATCH_APEX));
+
+        Settings.generateAndSetId(context);
+        byte[] cbor = CborUtils.buildProvisioningInfo(context);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
+
+        assertEquals(new UnsignedInteger(99), info.get(new UnicodeString("version")));
+    }
+
+    private void assertVersionStartsWithCompileSdk(Map provisioningInfo, Context context) {
+        long version =
+                ((UnsignedInteger) provisioningInfo.get(new UnicodeString("version")))
+                        .getValue()
+                        .longValue();
+        assertThat((int) (version / 10_000_000L))
+                .isEqualTo(context.getApplicationInfo().compileSdkVersion);
     }
 }

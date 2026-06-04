@@ -164,14 +164,35 @@ public class CborUtils {
 
     private static long getPackageVersion(Context context) {
         String packageName = context.getPackageName();
+        // By convention, the RKPD APEX package name is a prefix for all of its current
+        // APK package names. However, the package names are not guaranteed to be the same
+        // on all devices. The prebuilt module will have a different name than the one built from
+        // source.
+        String target = "rkpd";
+        int index = packageName.indexOf(target);
+        // If we fail for some reason, at least give the server the information we can.
+        // Module version codes use the right-most 7 digits for other info and then the build
+        // API uses the next 1-3 digits.
+        long fallbackVersion = context.getApplicationInfo().compileSdkVersion * 10_000_000L;
+        if (index == -1) {
+            Log.w(TAG, "Error determining RKPD APEX package name for " + packageName
+                    + ". Falling back to build-API-derived version: " + fallbackVersion);
+            return fallbackVersion;
+        }
+
+        String apexPackageName = packageName.substring(0, index + target.length());
         try {
             return context
                 .getPackageManager()
-                .getPackageInfo(packageName, MATCH_APEX)
+                // PackageManager.getModuleInfo exists, but only works on builds where the apex is
+                // installed as prebuilt module vs built from source.
+                .getPackageInfo(apexPackageName, MATCH_APEX)
                 .getLongVersionCode();
         } catch (PackageManager.NameNotFoundException e) {
-            Log.e(TAG, "Error looking up package " + packageName, e);
-            return 0;
+            Log.w(TAG, "Error looking up package " + apexPackageName
+                    + ". Falling back to build-API-derived version: " + fallbackVersion, e);
+
+            return fallbackVersion;
         }
     }
 

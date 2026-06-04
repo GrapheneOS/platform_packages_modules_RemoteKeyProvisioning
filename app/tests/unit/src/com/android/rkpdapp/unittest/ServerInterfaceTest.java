@@ -31,6 +31,7 @@ import co.nstant.in.cbor.CborDecoder;
 import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
+import co.nstant.in.cbor.model.UnsignedInteger;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.ConfirmCertificates;
 import com.android.rkpdapp.ConfirmCertificates.Status;
@@ -159,6 +160,38 @@ public class ServerInterfaceTest {
             assertThat(response.getGeekChain(GeekResponse.EC_CURVE_25519))
                     .isEqualTo(ed25519GeekChain);
             assertThat(response.getGeekChain(GeekResponse.EC_CURVE_P256)).isEqualTo(p256GeekChain);
+        }
+    }
+
+    @Test
+    public void testFetchGeekIncludesMainlineVersion() throws Exception {
+        final byte[][] capturedBody = new byte[1][];
+        FakeRkpServer.RequestHandler handler = (session, bodySize) -> {
+            capturedBody[0] = session.getInputStream().readNBytes(bodySize);
+            return FakeRkpServer.Response.FETCH_EEK_OK.toNanoResponse();
+        };
+
+        try (FakeRkpServer server = new FakeRkpServer(handler)) {
+            Settings.setDeviceConfig(
+                    sContext,
+                    2 /* extraKeys */,
+                    TIME_TO_REFRESH_HOURS /* expiringBy */,
+                    server.getUrl());
+
+            mServerInterface.fetchGeek(
+                    ProvisioningAttempt.createScheduledAttemptMetrics(sContext));
+
+            assertThat(capturedBody[0]).isNotNull();
+            DataItem dataItem = new CborDecoder(
+                new ByteArrayInputStream(capturedBody[0])).decode().get(0);
+            Map info = (Map) dataItem;
+
+            DataItem versionItem = info.get(new UnicodeString("version"));
+            assertThat(versionItem).isInstanceOf(UnsignedInteger.class);
+            UnsignedInteger versionInt = (UnsignedInteger) versionItem;
+            // A mainline version should have a version code with more than 7 digits
+            // (see go/android-version-codes).
+            assertThat(versionInt.getValue().longValue()).isGreaterThan(10_000_000L);
         }
     }
 
