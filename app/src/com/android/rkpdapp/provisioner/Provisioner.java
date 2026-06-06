@@ -17,12 +17,15 @@
 package com.android.rkpdapp.provisioner;
 
 import android.content.Context;
+import android.os.Process;
 import android.os.RemoteException;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Log;
 import co.nstant.in.cbor.CborException;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.ConfirmCertificates;
-import com.android.rkpdapp.ConfirmCertificates.PayloadType;
+import com.android.rkpdapp.ConfirmCertificates.DerCertificateChains;
 import com.android.rkpdapp.GeekResponse;
 import com.android.rkpdapp.RkpdException;
 import com.android.rkpdapp.database.InstantConverter;
@@ -35,13 +38,25 @@ import com.android.rkpdapp.metrics.ProvisioningAttempt;
 import com.android.rkpdapp.utils.Settings;
 import com.android.rkpdapp.utils.StatsProcessor;
 import com.android.rkpdapp.utils.X509Utils;
+import java.io.IOException;
+import java.security.InvalidAlgorithmParameterException;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
+import java.security.NoSuchAlgorithmException;
+import java.security.NoSuchProviderException;
+import java.security.ProviderException;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Provides an easy package to run the provisioning process from start to finish, interfacing
@@ -50,8 +65,9 @@ import java.util.Optional;
  */
 public class Provisioner {
     private static final String TAG = "RkpdProvisioner";
-    private static final int FAILURE_MAXIMUM = 5;
-    private static final Object provisionKeysLock = new Object();
+    private static final ReentrantLock provisionKeysLock = new ReentrantLock();
+    private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
+    private static final String KEY_ALIAS_PREFIX = "rkpd_post_provisioning_test_key";
 
     private final Context mContext;
     private final ProvisionedKeyDao mKeyDao;
@@ -62,6 +78,27 @@ public class Provisioner {
         mContext = applicationContext;
         mKeyDao = keyDao;
         mIsAsync = isAsync;
+    }
+
+    public interface AutoCloseableLock extends AutoCloseable {
+        // Purposefully does not declare a checked exception like AutoCloseable since
+        // ReentrantLock.unlock() does not declare a checked exception.
+        @Override
+        public void close();
+    }
+
+    /**
+     * Holds a lock, preventing any new provisioning from proceeding.
+     * The returned object must be closed for Provisioner to perform any future work.
+     */
+    public static AutoCloseableLock lock() {
+        provisionKeysLock.lock();
+        return new AutoCloseableLock() {
+            @Override
+            public void close() {
+                provisionKeysLock.unlock();
+            }
+        };
     }
 
     /**
@@ -80,43 +117,210 @@ public class Provisioner {
      */
     public void provisionKeys(ProvisioningAttempt metrics, SystemInterface systemInterface,
             GeekResponse geekResponse) throws CborException, RkpdException, InterruptedException {
-        synchronized (provisionKeysLock) {
-            try {
-                int keysRequired = calculateKeysRequired(metrics, systemInterface.getServiceName());
-                Log.i(TAG, "Requested number of keys for provisioning: " + keysRequired);
-                if (keysRequired == 0) {
-                    metrics.setStatus(ProvisioningAttempt.Status.NO_PROVISIONING_NEEDED);
-                    return;
-                }
-
-                List<RkpKey> keysGenerated = generateKeys(metrics, keysRequired, systemInterface);
-                checkForInterrupts();
-                List<byte[]> certChains = fetchCertificates(metrics, keysGenerated, systemInterface,
-                        geekResponse);
-                checkForInterrupts();
-                List<ProvisionedKey> keys =
-                        associateCertsWithKeys(
-                                certChains,
-                                keysGenerated,
-                                systemInterface.getHalInstanceName(),
-                                geekResponse.requestId,
-                                metrics);
-
-                mKeyDao.insertKeys(keys);
-                Log.i(TAG, "Total provisioned keys: " + keys.size());
-                metrics.setStatus(ProvisioningAttempt.Status.KEYS_SUCCESSFULLY_PROVISIONED);
-            } catch (InterruptedException e) {
-                metrics.setStatus(ProvisioningAttempt.Status.INTERRUPTED);
-                throw e;
-            } catch (RkpdException e) {
-                if (Settings.getFailureCounter(mContext) > FAILURE_MAXIMUM) {
-                    Log.e(TAG, "Too many failures, resetting defaults.");
-                    Settings.resetDefaultConfig(mContext);
-                }
-                // Rethrow to provide failure signal to caller
-                throw e;
+        try (AutoCloseableLock lock = lock()) {
+            int keysRequired = calculateKeysRequired(metrics, systemInterface.getServiceName());
+            Log.i(TAG, "Requested number of keys for provisioning: " + keysRequired);
+            if (keysRequired == 0) {
+                metrics.setStatus(ProvisioningAttempt.Status.NO_PROVISIONING_NEEDED);
+                return;
             }
+
+            List<RkpKey> keysGenerated = generateKeys(metrics, keysRequired, systemInterface);
+            checkForInterrupts();
+            List<byte[]> certChains = fetchCertificates(metrics, keysGenerated, systemInterface,
+                    geekResponse);
+            checkForInterrupts();
+            List<ProvisionedKey> keys =
+                    associateCertsWithKeys(certChains, keysGenerated, systemInterface,
+                            geekResponse.requestId, metrics);
+            int keyCount = keys.size();
+            if (Flags.enableFeedbackLoop() && !keys.isEmpty()) {
+                // We're testing whether or not the generated keys and fetched certs are valid
+                // before committing them to the database. To avoid callers potentially using
+                // invalid keys or using up all of the keys before our test can run, we first insert
+                // a single key that is pre-assigned to the rkpd app. If our test does not fail,
+                // we'll then insert the rest of the keys.
+                ProvisionedKey testKey = keys.remove(keys.size() - 1);
+                testKey.clientUid = Settings.KEYSTORE_SERVICE_UID;
+                testKey.keyId = Process.myUid();
+                // Cleanup might have failed so ensure the key assigned to rkpd is one we just
+                // fetched.
+                mKeyDao.insertOrUpdateKey(testKey);
+                try {
+                    generateAttestationCertificate(
+                            testKey.publicKey,
+                            certChains,
+                            geekResponse.requestId,
+                            metrics,
+                            systemInterface);
+                } catch (Exception e) {
+                    Log.e(
+                            TAG,
+                            "Error generating attestation certificate for feedback loop. Error was"
+                                + " reported to the server and keys from this batch will not be"
+                                + " used.",
+                            e);
+                    mKeyDao.deleteKey(testKey.keyBlob);
+                    throw e;
+                }
+
+                // If we reach here, the attestation certificate generation succeeded, so we can
+                // un-assign the test key and put it back in the pool of keys to be assigned.
+                testKey.clientUid = null;
+                testKey.keyId = null;
+                mKeyDao.updateKey(testKey);
+            }
+
+            mKeyDao.insertKeys(keys);
+            Log.i(TAG, "Total provisioned keys: " + keyCount);
         }
+
+        metrics.setStatus(ProvisioningAttempt.Status.KEYS_SUCCESSFULLY_PROVISIONED);
+        new ServerInterface(mContext, mIsAsync)
+            .confirmCertificates(
+                ConfirmCertificates.createSuccess(systemInterface.getHalInstanceName()),
+                geekResponse.requestId,
+                metrics);
+    }
+
+    private void generateAttestationCertificate(
+            byte[] expectedAttestationPublicKey, List<byte[]> certChains, String requestId,
+            ProvisioningAttempt metrics, SystemInterface systemInterface)
+            throws RkpdException, InterruptedException {
+        if (!Flags.enableFeedbackLoop()) {
+            return;
+        }
+        if (!systemInterface.getHalInstanceName().equals("default")
+                && !systemInterface.getHalInstanceName().equals("strongbox")) {
+            return;
+        }
+
+        String keyAlias = KEY_ALIAS_PREFIX + "_" + systemInterface.getHalInstanceName();
+        KeyStore keystore;
+        try {
+            keystore = KeyStore.getInstance(ANDROID_KEYSTORE);
+            keystore.load(null);
+            if (keystore.containsAlias(keyAlias)) {
+                keystore.deleteEntry(keyAlias);
+            }
+        } catch (KeyStoreException | CertificateException |
+            IOException | NoSuchAlgorithmException e) {
+            Log.e(TAG, "Error loading keystore or removing existing rkpd assigned keys. " +
+                    "Skipping certificate confirmation.", e);
+            return;
+        }
+
+        try {
+            Certificate[] attestationCertChain = generateAttestationCertificate(
+                    keystore, keyAlias, systemInterface.getHalInstanceName());
+            byte[] actualAttestationPublicKey =
+                    getRkpRawPublicKeyFromAttestationCertChain(attestationCertChain);
+
+            if (!Arrays.equals(expectedAttestationPublicKey, actualAttestationPublicKey)) {
+                // Our chain is guaranteed to be at least 2 in length here
+                // because of the checks in getRkpRawPublicKeyFromAttestationCertChain().
+                X509Certificate leaf = (X509Certificate) attestationCertChain[0];
+                X509Certificate root =
+                        (X509Certificate) attestationCertChain[attestationCertChain.length - 1];
+                String chainInfo = "Chain length: " + attestationCertChain.length
+                        + ", Root issuer: " + root.getIssuerX500Principal().getName()
+                        + ", Leaf issuer: " + leaf.getIssuerX500Principal().getName()
+                        + ", Leaf subject: " + leaf.getSubjectX500Principal().getName();
+                throw new RkpdException(
+                        RkpdException.ErrorCode.INTERNAL_ERROR,
+                        "RKP certificate public key does not match expected"
+                            + " public key. " + chainInfo);
+            }
+        } catch (Exception e) {
+            if (e instanceof RkpdException rkpdException && rkpdException.getErrorCode() ==
+                    RkpdException.ErrorCode.TRANSIENT_ERROR) {
+                new ServerInterface(mContext, mIsAsync)
+                    .confirmCertificatesWithException(
+                            Optional.of(systemInterface),
+                            e,
+                            new DerCertificateChains(certChains),
+                            requestId,
+                            metrics,
+                            ConfirmCertificates.Status.WARNING);
+                return;
+            }
+            new ServerInterface(mContext, mIsAsync)
+                .confirmCertificatesWithException(
+                        Optional.of(systemInterface),
+                        e,
+                        new DerCertificateChains(certChains),
+                        requestId,
+                        metrics,
+                        ConfirmCertificates.Status.ERROR);
+            throw e;
+        }
+    }
+
+    /**
+     * Generates an attestation certificate for the given keystore and key alias. This is a
+     * protected method so that it can be overridden in unit tests. The reason we need to override
+     * this method in unit tests is because RKPD is "locked" for access during the test execution,
+     * so keystore is unable to generate an attestation using RKPD.
+     */
+    protected Certificate[] generateAttestationCertificate(
+            KeyStore keystore, String keyAlias, String halInstanceName) throws RkpdException {
+        KeyGenParameterSpec keyGenParameterSpec =
+            new KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_VERIFY)
+                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setAttestationChallenge(new byte[] {1})
+                    .setIsStrongBoxBacked(halInstanceName.contains("strongbox"))
+                    .build();
+
+        try {
+            // One or more of the following keystore APIs may internally make a call to RKPD to use
+            // the newly provisioned key, so a failure here is indicative of bad certs received.
+            KeyPairGenerator keyPairGenerator =
+                    KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+            keyPairGenerator.initialize(keyGenParameterSpec);
+            keyPairGenerator.generateKeyPair();
+            return keystore.getCertificateChain(keyAlias);
+        } catch (
+            KeyStoreException | InvalidAlgorithmParameterException |
+            NoSuchAlgorithmException | NoSuchProviderException e) {
+            throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
+                    "Error generating attestation certificate", e);
+        } catch (ProviderException e) {
+            if (e.getCause() instanceof android.security.KeyStoreException kse) {
+                if (kse.isTransientFailure()) {
+                    throw new RkpdException(RkpdException.ErrorCode.TRANSIENT_ERROR,
+                            "Transient keystore error generating attestation certificate", e);
+                }
+            }
+            throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
+                    "Error generating attestation certificate", e);
+        }
+    }
+
+    /**
+     * Accepts an attestation certificate chain and returns the raw public key corresponding to the
+     * RKP certificate.
+     */
+    private byte[] getRkpRawPublicKeyFromAttestationCertChain(Certificate[] attestationCertChain)
+            throws RkpdException {
+        if (attestationCertChain == null) {
+            throw new RkpdException(
+                RkpdException.ErrorCode.INTERNAL_ERROR, "Attestation certificate chain is null");
+        }
+        X509Certificate[] x509Certificates = Arrays.stream(attestationCertChain)
+                .map(x -> (X509Certificate) x)
+                .toList()
+                .toArray(new X509Certificate[0]);
+        if (x509Certificates.length < 2) {
+            throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
+                    "Attestation certificate chain is too short. Expected at least 2 certificates,"
+                            + " but got "
+                            + x509Certificates.length);
+        }
+
+        // Keymint certificate chain is ordered from leaf-to-root. The RKP certificate is the second
+        // certificate in the chain (index 1).
+        return X509Utils.getAndFormatRawPublicKey(x509Certificates[1]);
     }
 
     private List<RkpKey> generateKeys(ProvisioningAttempt metrics, int numKeysRequired,
@@ -160,33 +364,28 @@ public class Provisioner {
             throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
                     "Request at least 1 key to be signed. Num requested: " + batch_size);
         }
-        byte[] certRequest = systemInterface.generateCsr(metrics, response, keysGenerated);
+        byte[] certRequest = Flags.reportDeviceReset() ?
+            systemInterface.generateCsr(metrics, response, keysGenerated, mContext) :
+            systemInterface.generateCsr(metrics, response, keysGenerated);
         if (certRequest == null) {
             throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
                     "Failed to serialize payload");
         }
 
-        if (Flags.enableFeedbackLoop()) {
-            Optional<String> requestId =
-                    Flags.enableRequestIdReuse()
-                            ? Optional.of(response.requestId)
-                            : Optional.empty();
-            return new ServerInterface(mContext, mIsAsync)
-                    .requestSignedCertificates(
-                            certRequest, metrics, requestId, Optional.of(systemInterface));
-        }
-
-        return Flags.enableRequestIdReuse()
-                ? new ServerInterface(mContext, mIsAsync)
-                        .requestSignedCertificates(certRequest, metrics, response.requestId)
-                : new ServerInterface(mContext, mIsAsync)
-                        .requestSignedCertificates(certRequest, metrics);
+        Optional<SystemInterface> systemInterfaceOptional =
+                Flags.enableFeedbackLoop() ? Optional.of(systemInterface) : Optional.empty();
+        return new ServerInterface(mContext, mIsAsync)
+                .requestSignedCertificates(
+                        certRequest,
+                        metrics,
+                        response.requestId,
+                        systemInterfaceOptional);
     }
 
     private List<ProvisionedKey> associateCertsWithKeys(
             List<byte[]> certChains,
             List<RkpKey> keysGenerated,
-            String halInstanceName,
+            SystemInterface systemInterface,
             String requestId,
             ProvisioningAttempt metrics)
             throws RkpdException, InterruptedException {
@@ -195,22 +394,15 @@ public class Provisioner {
             X509Certificate[] certChain;
             try {
                 certChain = X509Utils.formatX509Certs(chain);
-            } catch (RkpdException e) {
-                try {
-                    if (Flags.enableFeedbackLoop()) {
-                    // Only send the particular certificate chain that encountered parsing errors.
-                    ConfirmCertificates confirmCertificates =
-                            ConfirmCertificates.createErrorInstance(
-                                    halInstanceName,
-                                    e.getMessage(),
-                                    chain,
-                                    PayloadType.DER_CERTIFICATE_CHAIN);
-                        new ServerInterface(mContext, mIsAsync)
-                                .confirmCertificates(confirmCertificates, requestId, metrics);
-                    }
-                } catch (IllegalArgumentException iae) {
-                    Log.e(TAG, "Failed to create ConfirmCertificates instance.", iae);
-                }
+            } catch (Exception e) {
+                new ServerInterface(mContext, mIsAsync)
+                        .confirmCertificatesWithException(
+                                Optional.of(systemInterface),
+                                e,
+                                new DerCertificateChains(chain),
+                                requestId,
+                                metrics,
+                                ConfirmCertificates.Status.ERROR);
                 throw e;
             }
             X509Certificate leafCertificate = certChain[0];

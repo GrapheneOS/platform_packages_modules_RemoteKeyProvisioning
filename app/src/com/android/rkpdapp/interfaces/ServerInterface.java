@@ -29,7 +29,9 @@ import co.nstant.in.cbor.CborException;
 import co.nstant.in.cbor.model.MajorType;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.ConfirmCertificates;
-import com.android.rkpdapp.ConfirmCertificates.PayloadType;
+import com.android.rkpdapp.ConfirmCertificates.CertificateBundle;
+import com.android.rkpdapp.ConfirmCertificates.DerCertificateChains;
+import com.android.rkpdapp.ConfirmCertificates.Payload;
 import com.android.rkpdapp.GeekResponse;
 import com.android.rkpdapp.RkpdException;
 import com.android.rkpdapp.metrics.ProvisioningAttempt;
@@ -54,7 +56,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -63,7 +64,7 @@ import java.util.UUID;
  * Provides convenience methods for interfacing with the remote provisioning server.
  */
 public class ServerInterface {
-    public static final int SYNC_CONNECT_TIMEOUT_RETRICTED_MS = 400;
+    public static final int SYNC_CONNECT_TIMEOUT_RESTRICTED_MS = 400;
     public static final int SYNC_CONNECT_TIMEOUT_OPEN_MS = 1000;
     public static final int TIMEOUT_MS = 20000;
 
@@ -71,28 +72,29 @@ public class ServerInterface {
 
     private static final String TAG = "RkpdServerInterface";
     private static final String REQUEST_ID_PARAMETER = "request_id";
-    private static final Map<Operation, String> URL_PATHS =
-            Map.of(
-                    Operation.FETCH_GEEK, ":fetchEekChain",
-                    Operation.SIGN_CERTS, ":signCertificates",
-                    Operation.CONFIRM_CERTIFICATES, ":confirmCertificates");
 
     private final Context mContext;
     private final boolean mIsAsync;
 
     private enum Operation {
-        FETCH_GEEK(1),
-        SIGN_CERTS(2),
-        CONFIRM_CERTIFICATES(3);
+        FETCH_GEEK(1, ":fetchEekChain"),
+        SIGN_CERTS(2, ":signCertificates"),
+        CONFIRM_CERTIFICATES(3, ":confirmCertificates");
 
         private final int mTrafficTag;
+        private final String mUrlPath;
 
-        Operation(int trafficTag) {
+        Operation(int trafficTag, String urlPath) {
             mTrafficTag = trafficTag;
+            mUrlPath = urlPath;
         }
 
         public int getTrafficTag() {
             return mTrafficTag;
+        }
+
+        public String getUrlPath() {
+            return mUrlPath;
         }
 
         public ProvisioningAttempt.Status getHttpErrorStatus() {
@@ -167,9 +169,32 @@ public class ServerInterface {
         String[] regions = regionProperty.split(",");
         if (Arrays.stream(regions).anyMatch(x -> x.equalsIgnoreCase("cn"))) {
             Log.i(TAG, "Possible restricted network. Taking a lower connect timeout");
-            return SYNC_CONNECT_TIMEOUT_RETRICTED_MS;
+            return SYNC_CONNECT_TIMEOUT_RESTRICTED_MS;
         }
         return SYNC_CONNECT_TIMEOUT_OPEN_MS;
+    }
+
+    public void confirmCertificatesWithException(
+            Optional<SystemInterface> systemInterface,
+            Exception e,
+            Payload payload,
+            String requestId,
+            ProvisioningAttempt metrics,
+            ConfirmCertificates.Status status)
+            throws RkpdException, InterruptedException {
+        if (!Flags.enableFeedbackLoop()) {
+            return;
+        }
+
+        String halName = systemInterface.isPresent() ?
+                systemInterface.get().getHalInstanceName() : "";
+        String reason = e.getMessage();
+        if (e.getCause() != null) {
+            reason += ": " + e.getCause().getMessage();
+        }
+        ConfirmCertificates confirmCertsInstance = ConfirmCertificates.create(
+                halName, reason, Log.getStackTraceString(e), payload, status);
+        confirmCertificates(confirmCertsInstance, requestId, metrics);
     }
 
     public void confirmCertificates(
@@ -178,26 +203,18 @@ public class ServerInterface {
         if (!Flags.enableFeedbackLoop()) {
             return;
         }
-
-        byte[] cborBytes;
+        final byte[] response;
         try {
-            cborBytes = confirmCertificates.buildConfirmCertificatesInfo();
-        } catch (CborException e) {
-            Log.e(
-                    TAG,
-                    "Failed to build ConfirmCertificatesInfo to be sent to the server. Skipping"
-                        + " feedback loop and resetting to defaults.",
-                    e);
-            Settings.resetDefaultConfig(mContext);
+            response =
+                    connectAndGetData(
+                            metrics,
+                            generateUrl(Operation.CONFIRM_CERTIFICATES, requestId),
+                            confirmCertificates.buildCborBytes(),
+                            Operation.CONFIRM_CERTIFICATES);
+        } catch (RkpdException e) {
+            Log.e(TAG, "Failed to confirm certificates due to error.", e);
             return;
         }
-
-        final byte[] response =
-                connectAndGetData(
-                        metrics,
-                        generateUrl(Operation.CONFIRM_CERTIFICATES, requestId),
-                        cborBytes,
-                        Operation.CONFIRM_CERTIFICATES);
 
         try {
             // We don't really evaluate the response for now, but do expect it to be an array.
@@ -216,7 +233,7 @@ public class ServerInterface {
         // Reset the device config if we successfully sent an error instance to the server.
         // Important to do this after confirmCertificates is called so that the appropriate server
         // instance receives the request.
-        if (confirmCertificates.isErrorInstance()) {
+        if (confirmCertificates.getType() == ConfirmCertificates.Status.ERROR) {
             Log.i(TAG, "ConfirmCertificates is an error instance. Resetting to defaults.");
             Settings.resetDefaultConfig(mContext);
         }
@@ -232,62 +249,58 @@ public class ServerInterface {
      * @return A List of byte arrays, where each array contains an entire DER-encoded certificate
      *     chain for one attestation key pair.
      */
-    public List<byte[]> requestSignedCertificates(byte[] csr, ProvisioningAttempt metrics)
-            throws RkpdException, InterruptedException {
-        return requestSignedCertificates(csr, metrics, Optional.empty(), Optional.empty());
-    }
-
-    public List<byte[]> requestSignedCertificates(
-            byte[] csr, ProvisioningAttempt metrics, String requestId)
-            throws RkpdException, InterruptedException {
-        return requestSignedCertificates(csr, metrics, Optional.of(requestId), Optional.empty());
-    }
-
     public List<byte[]> requestSignedCertificates(
             byte[] csr,
             ProvisioningAttempt metrics,
-            Optional<String> requestId,
+            String reqId,
             Optional<SystemInterface> systemInterface)
             throws RkpdException, InterruptedException {
-        String reqId = requestId.orElseGet(() -> UUID.randomUUID().toString());
-        Log.i(TAG, "request_id: " + reqId);
-
         final byte[] cborBytes =
                 connectAndGetData(
                         metrics,
                         generateUrl(Operation.SIGN_CERTS, reqId),
                         csr,
                         Operation.SIGN_CERTS);
-        List<byte[]> certChains = CborUtils.parseSignedCertificates(cborBytes);
-        if (certChains == null) {
+        List<byte[]> certChains;
+        try {
+            certChains = CborUtils.parseSignedCertificates(cborBytes);
+        } catch (Exception e) {
             metrics.setStatus(ProvisioningAttempt.Status.INTERNAL_ERROR);
-            throw new RkpdException(
-                    RkpdException.ErrorCode.INTERNAL_ERROR, "Response failed to parse.");
-        } else if (certChains.isEmpty()) {
+            confirmCertificatesWithException(
+                    systemInterface,
+                    e,
+                    new CertificateBundle(cborBytes),
+                    reqId,
+                    metrics,
+                    ConfirmCertificates.Status.ERROR);
+            throw e;
+        }
+
+        if (certChains.isEmpty()) {
             metrics.setCertChainLength(0);
             metrics.setRootCertFingerprint("");
-        } else {
-            try {
-                X509Certificate[] certs = X509Utils.formatX509Certs(certChains.get(0));
-                metrics.setCertChainLength(certs.length);
-                byte[] pubKey = certs[certs.length - 1].getPublicKey().getEncoded();
-                byte[] pubKeyDigest = MessageDigest.getInstance("SHA-256").digest(pubKey);
-                metrics.setRootCertFingerprint(Base64.encodeToString(pubKeyDigest, Base64.DEFAULT));
-            } catch (NoSuchAlgorithmException e) {
-                throw new RkpdException(
-                        RkpdException.ErrorCode.INTERNAL_ERROR, "Algorithm not found", e);
-            } catch (RkpdException e) {
-                if (Flags.enableFeedbackLoop()) {
-                    ConfirmCertificates confirmCertificates =
-                            ConfirmCertificates.createErrorInstance(
-                                    systemInterface.get().getHalInstanceName(),
-                                    e.getMessage(),
-                                    certChains.get(0),
-                                    PayloadType.DER_CERTIFICATE_CHAIN);
-                    confirmCertificates(confirmCertificates, reqId, metrics);
-                }
-                throw e;
-            }
+            return certChains;
+        }
+
+        // Certificate chains are not empty.
+        try {
+            X509Certificate[] certs = X509Utils.formatX509Certs(certChains.get(0));
+            metrics.setCertChainLength(certs.length);
+            byte[] pubKey = certs[certs.length - 1].getPublicKey().getEncoded();
+            byte[] pubKeyDigest = MessageDigest.getInstance("SHA-256").digest(pubKey);
+            metrics.setRootCertFingerprint(Base64.encodeToString(pubKeyDigest, Base64.DEFAULT));
+        } catch (NoSuchAlgorithmException e) {
+            throw new RkpdException(
+                    RkpdException.ErrorCode.INTERNAL_ERROR, "Algorithm not found", e);
+        } catch (Exception e) {
+            confirmCertificatesWithException(
+                    systemInterface,
+                    e,
+                    new DerCertificateChains(certChains.get(0)),
+                    reqId,
+                    metrics,
+                    ConfirmCertificates.Status.ERROR);
+            throw e;
         }
         return certChains;
     }
@@ -320,22 +333,23 @@ public class ServerInterface {
         Log.i(TAG, "request_id: " + requestId);
 
         byte[] input = CborUtils.buildProvisioningInfo(mContext);
+        URL url = generateUrl(Operation.FETCH_GEEK, requestId);
         byte[] cborBytes =
                 connectAndGetData(
                         metrics,
-                        generateUrl(Operation.FETCH_GEEK, requestId),
+                        url,
                         input,
                         Operation.FETCH_GEEK);
         GeekResponse resp = GeekResponse.parse(cborBytes);
-        if (Flags.enableRequestIdReuse()) {
-            resp.setRequestId(requestId);
-        }
+        // Response successfully received from the server but failed to parse.
         if (resp == null) {
             metrics.setStatus(ProvisioningAttempt.Status.FETCH_GEEK_HTTP_ERROR);
+            Settings.resetDefaultConfig(mContext);
             throw new RkpdException(
                     RkpdException.ErrorCode.HTTP_SERVER_ERROR,
                     "Response failed to parse.");
         }
+        resp.setRequestId(requestId);
         return resp;
     }
 
@@ -347,10 +361,8 @@ public class ServerInterface {
                         // path. It performs no further encoding on the input string. This is the
                         // correct method to use (instead of appendPath) since we do not want the
                         // special character `:` to be percent-encoded.
-                        .appendEncodedPath(URL_PATHS.get(operation));
-        if (operation != Operation.FETCH_GEEK || Flags.enableRequestIdReuse()) {
-            uriBuilder.appendQueryParameter(REQUEST_ID_PARAMETER, requestId);
-        }
+                        .appendEncodedPath(operation.getUrlPath());
+        uriBuilder.appendQueryParameter(REQUEST_ID_PARAMETER, requestId);
         try {
             return new URL(
                     uriBuilder
@@ -359,6 +371,7 @@ public class ServerInterface {
                             // Not really needed, but just in case.
                             .replaceFirst("%3A", ":"));
         } catch (MalformedURLException e) {
+            Settings.resetDefaultConfig(mContext);
             throw new RkpdException(RkpdException.ErrorCode.HTTP_CLIENT_ERROR, "Bad URL", e);
         }
     }

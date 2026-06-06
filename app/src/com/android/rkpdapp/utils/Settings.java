@@ -18,12 +18,12 @@ package com.android.rkpdapp.utils;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Process;
 import android.os.SystemProperties;
 import android.util.Log;
-
+import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.GeekResponse;
 import com.android.rkpdapp.database.InstantConverter;
-
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.time.Duration;
@@ -37,7 +37,13 @@ import java.util.Random;
  * reasonable default values.
  */
 public class Settings {
+    /**
+     * The uid of Keystore service. Even though this constant is stable and exposed by Keystore
+     * libraries, it is marked with @hide and cannot be accessed by mainline modules.
+     */
+    public static final int KEYSTORE_SERVICE_UID = 1017;
 
+    public static final int FAILURE_MAXIMUM = 5;
     public static final int ID_UPPER_BOUND = 1000000;
     public static final int EXTRA_SIGNED_KEYS_AVAILABLE_DEFAULT = 6;
     // Check for expiring certs in the next 3 days
@@ -191,6 +197,9 @@ public class Settings {
         if (url != null && !sharedPref.getString(KEY_URL, "").equals(url)) {
             editor.putString(KEY_URL, url);
             wereUpdatesMade = true;
+        } else if (Flags.enableFeedbackLoop() && url == null && sharedPref.contains(KEY_URL)) {
+            editor.remove(KEY_URL); // Reset to the default URL by removing the stored value.
+            wereUpdatesMade = true;
         }
         if (wereUpdatesMade) {
             editor.apply();
@@ -259,9 +268,14 @@ public class Settings {
      */
     public static int incrementFailureCounter(Context context) {
         SharedPreferences sharedPref = getSharedPreferences(context);
+        int failures = sharedPref.getInt(KEY_FAILURE_COUNTER, 0) + 1;
+        if (failures > FAILURE_MAXIMUM) {
+            Log.i(TAG, "Failure limit exceeded. Resetting to default configuration.");
+            resetDefaultConfig(context);
+            return getFailureCounter(context);
+        }
         SharedPreferences.Editor editor = sharedPref.edit();
-        int failures = sharedPref.getInt(KEY_FAILURE_COUNTER, 0 /* defaultValue */);
-        editor.putInt(KEY_FAILURE_COUNTER, ++failures);
+        editor.putInt(KEY_FAILURE_COUNTER, failures);
         editor.apply();
         return failures;
     }
@@ -366,6 +380,17 @@ public class Settings {
         SharedPreferences.Editor editor = sharedPref.edit();
         editor.clear();
         editor.apply();
+    }
+
+    /**
+     * Returns true if the call is for feedback loop.
+     *
+     * @param clientUid Uid for RKPD's client that needs to set up the key for its own client.
+     * @param keyId     Client provided identifier to set up the key with.
+     */
+    public static boolean isCallForFeedbackLoop(int clientUid, int keyId) {
+        return Flags.enableFeedbackLoop() && clientUid == KEYSTORE_SERVICE_UID
+                && keyId == Process.myUid();
     }
 
     private static SharedPreferences getSharedPreferences(Context context) {

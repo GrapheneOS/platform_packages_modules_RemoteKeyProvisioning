@@ -59,10 +59,10 @@ sdk {
 android_app {
     name: "rkpdapp",
     sdk_version: "module_current",
-    target_sdk_version: "36",
     min_sdk_version: "33",
     updatable: true,
     privileged: true,
+    preinstall_allowlist: ":preinstalled-packages-com.android.rkpdapp.xml",
     libs: [
         "framework-annotations-lib",
         "framework-connectivity.stubs.module_lib",
@@ -80,6 +80,7 @@ android_app {
         "cbor-java",
         "com.android.rkpdapp-aidl-java",
         "rkpd_aconfig_flags_lib",
+        "rkp-util",
     ],
     resource_dirs: ["res"],
     srcs: [
@@ -95,4 +96,9 @@ android_app {
     lint: {
         baseline_filename: "lint-baseline.xml",
     },
+}
+
+filegroup {
+    name: "preinstalled-packages-com.android.rkpdapp.xml",
+    srcs: ["sysconfig/preinstalled-packages-com.android.rkpdapp.xml"],
 }

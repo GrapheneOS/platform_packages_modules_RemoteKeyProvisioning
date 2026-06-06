@@ -17,11 +17,13 @@
 package com.android.rkpdapp.database;
 
 import androidx.room.Dao;
+import androidx.room.Delete;
 import androidx.room.Insert;
+import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
 import androidx.room.Transaction;
 import androidx.room.Update;
-
+import com.android.rkpdapp.utils.Settings;
 import java.time.Instant;
 import java.util.List;
 
@@ -31,7 +33,6 @@ import java.util.List;
  */
 @Dao
 public abstract class ProvisionedKeyDao {
-
     /**
      * Insert keys to database.
      */
@@ -45,10 +46,27 @@ public abstract class ProvisionedKeyDao {
     public abstract void updateKey(ProvisionedKey key);
 
     /**
+     * Insert or update a key into the database.
+     *
+     * Note that this is not the same as RoomDB's @Upsert, as that
+     * does not handle conflicts on the unique constraint of the primary key.
+     * This method can be used to create a transactional update to an assigned
+     * key to replace it with a fresh key.
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    public abstract void insertOrUpdateKey(ProvisionedKey key);
+
+    /**
      * Gets all the keys in the database.
      */
     @Query("SELECT * FROM provisioned_keys")
     public abstract List<ProvisionedKey> getAllKeys();
+
+    /**
+     * Deletes a list of keys from the database.
+     */
+    @Delete
+    public abstract void deleteKeys(List<ProvisionedKey> keys);
 
     /**
      * Deletes a specific key from the database.
@@ -93,6 +111,22 @@ public abstract class ProvisionedKeyDao {
             + " WHERE client_uid IS NULL AND irpc_hal = :irpcHal AND expiration_time >= :minExpiry"
             + " LIMIT 1")
     abstract ProvisionedKey getUnassignedKeyForIrpc(String irpcHal, Instant minExpiry);
+
+    /**
+     * Get provisioned keys that can be assigned to clients, factoring in an expiration time to
+     * ensure that we do not return stale keys. We return the newest unassigned key, i.e. one with
+     * the farthest expiration time to allow RKPD automatically use the newest unassigned key for
+     *  confirming certificates.
+     *
+     * @param minExpiry Any keys that expire previous to this time will not be considered, as they
+     *                  are too stale.
+     */
+    @Query("SELECT * FROM provisioned_keys"
+            + " WHERE client_uid IS NULL AND irpc_hal = :irpcHal AND expiration_time >= :minExpiry"
+            + " ORDER BY expiration_time DESC"
+            + " LIMIT 1")
+    abstract ProvisionedKey getNewestUnassignedKeyForIrpc(String irpcHal, Instant minExpiry);
+
 
     /**
      * Gets total number of keys that can be assigned for a specific IRPC.
@@ -142,7 +176,7 @@ public abstract class ProvisionedKeyDao {
             return existingKey;
         }
 
-        ProvisionedKey availableKey = getUnassignedKeyForIrpc(irpcHal, minExpiry);
+        ProvisionedKey availableKey = getAvailableKeyByHal(irpcHal, minExpiry, clientUid, keyId);
         if (availableKey == null) {
             return null;
         }
@@ -150,5 +184,13 @@ public abstract class ProvisionedKeyDao {
         availableKey.keyId = keyId;
         updateKey(availableKey);
         return availableKey;
+    }
+
+    private ProvisionedKey getAvailableKeyByHal(String irpcHal, Instant minExpiry, int clientUid,
+            int keyId) {
+        if (Settings.isCallForFeedbackLoop(clientUid, keyId)) {
+            return getNewestUnassignedKeyForIrpc(irpcHal, minExpiry);
+        }
+        return getUnassignedKeyForIrpc(irpcHal, minExpiry);
     }
 }

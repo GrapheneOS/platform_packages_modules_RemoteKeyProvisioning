@@ -16,14 +16,25 @@
 
 package com.android.rkpdapp.unittest;
 
+import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.SystemProperties;
 import android.platform.test.annotations.Presubmit;
+import android.platform.test.annotations.RequiresFlagsEnabled;
+import android.platform.test.flag.junit.CheckFlagsRule;
+import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import co.nstant.in.cbor.CborBuilder;
@@ -35,6 +46,10 @@ import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.MajorType;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
+import co.nstant.in.cbor.model.UnsignedInteger;
+import com.android.rkpd.flags.Flags;
+import com.android.rkpdapp.RkpdException;
+import com.android.rkpdapp.testutil.SystemPropertySetter;
 import com.android.rkpdapp.utils.CborUtils;
 import com.android.rkpdapp.utils.Settings;
 import java.io.ByteArrayInputStream;
@@ -42,12 +57,16 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class CborUtilsTest {
     private ByteArrayOutputStream mBaos;
+
+    @Rule
+    public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
     @Before
     public void setUp() throws Exception {
@@ -74,16 +93,26 @@ public class CborUtilsTest {
     }
 
     @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_FEEDBACK_LOOP)
     public void testParseSignedCertificatesWrongSize() throws Exception {
         new CborEncoder(mBaos).encode(new CborBuilder()
                 .addArray()
                     .add(1)
                     .end()
                 .build());
-        assertNull(CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        RkpdException ex =
+                assertThrows(
+                        RkpdException.class,
+                        () -> CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        assertEquals(RkpdException.ErrorCode.INTERNAL_ERROR, ex.getErrorCode());
+        assertThat(ex).hasMessageThat().isEqualTo("Failed to parse signed certificates");
+        assertThat(ex).hasCauseThat().isInstanceOf(CborException.class);
     }
 
     @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_FEEDBACK_LOOP)
     public void testParseSignedCertificatesWrongTypeSharedCerts() throws Exception {
         new CborEncoder(mBaos).encode(new CborBuilder()
                 .addArray()
@@ -94,10 +123,20 @@ public class CborUtilsTest {
                         .end()
                     .end()
                 .build());
-        assertNull(CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        RkpdException ex =
+                assertThrows(
+                        RkpdException.class,
+                        () -> CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        assertEquals(RkpdException.ErrorCode.INTERNAL_ERROR, ex.getErrorCode());
+        assertThat(ex).hasMessageThat().isEqualTo("Failed to parse signed certificates");
+        assertThat(ex).hasCauseThat().isInstanceOf(CborException.class);
+        assertThat(ex).hasCauseThat().hasMessageThat().contains("Expected BYTE_STRING");
     }
 
     @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_FEEDBACK_LOOP)
     public void testParseSignedCertificatesWrongTypeUniqueCerts() throws Exception {
         new CborEncoder(mBaos).encode(new CborBuilder()
                 .addArray()
@@ -109,11 +148,24 @@ public class CborUtilsTest {
                         .end()
                     .end()
                 .build());
-        assertNull(CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        RkpdException ex =
+                assertThrows(
+                        RkpdException.class,
+                        () -> CborUtils.parseSignedCertificates(mBaos.toByteArray()));
+
+        assertEquals(RkpdException.ErrorCode.INTERNAL_ERROR, ex.getErrorCode());
+        assertThat(ex).hasMessageThat().isEqualTo("Failed to parse signed certificates");
+        assertThat(ex).hasCauseThat().isInstanceOf(CborException.class);
+        assertThat(ex).hasCauseThat().hasMessageThat().contains("Expected BYTE_STRING");
     }
 
     @Test
     public void testCreateCertificateRequest() throws Exception {
+        Map unverifiedDeviceInfo = new Map();
+        unverifiedDeviceInfo
+                .put(new UnicodeString("fingerprint"), new UnicodeString(Build.FINGERPRINT));
+
         new CborEncoder(mBaos).encode(new CborBuilder()
                 .addMap()
                     .put("a", "b")
@@ -149,7 +201,7 @@ public class CborUtilsTest {
                                                   challenge,
                                                   protectedDataPayload,
                                                   macedKeysToSign,
-                                                  CborUtils.buildUnverifiedDeviceInfo());
+                                                  unverifiedDeviceInfo);
         ByteArrayInputStream bais = new ByteArrayInputStream(certReq);
         List<DataItem> dataItems = new CborDecoder(bais).decode();
         assertEquals(1, dataItems.size());
@@ -173,32 +225,110 @@ public class CborUtilsTest {
     }
 
     @Test
-    public void testBuildUnverifiedDeviceInfo() {
-        Map devInfo = CborUtils.buildUnverifiedDeviceInfo();
-        assertEquals("Unverified device info only has one entry.", 1, devInfo.getKeys().size());
-        DataItem fingerprint = devInfo.get(new UnicodeString("fingerprint"));
-        assertNotNull("Device info doesn't contain fingerprint", fingerprint);
-        assertEquals(MajorType.UNICODE_STRING, fingerprint.getMajorType());
-        assertEquals(Build.FINGERPRINT, fingerprint.toString());
-    }
-
-    @Test
     public void testBuildProvisioningInfo() throws CborException {
         Context context = ApplicationProvider.getApplicationContext();
         Settings.generateAndSetId(context);
+        final String hostname = "some-hostname.com";
+        try (SystemPropertySetter ignored = SystemPropertySetter.setHostname(hostname)) {
+            byte[] cbor = CborUtils.buildProvisioningInfo(context);
+            DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
 
+            assertEquals(MajorType.MAP, dataItem.getMajorType());
+            Map info = (Map) dataItem;
+
+            assertEquals(4, info.getKeys().size());
+            assertEquals(new UnicodeString(Build.FINGERPRINT),
+                    info.get(new UnicodeString("fingerprint")));
+            assertEquals(new UnsignedInteger(Settings.getId(context)),
+                    info.get(new UnicodeString("id")));
+            assertEquals(new UnicodeString(hostname),
+                    info.get(new UnicodeString("default_hostname")));
+            assertVersionStartsWithCompileSdk(info, context);
+        }
+    }
+
+    @Test
+    public void testBuildProvisioningInfoNoHostname() throws CborException {
+        Context context = ApplicationProvider.getApplicationContext();
+        Settings.generateAndSetId(context);
+        try (SystemPropertySetter ignored = SystemPropertySetter.setHostname("")) {
+            byte[] cbor = CborUtils.buildProvisioningInfo(context);
+            DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+
+            assertEquals(MajorType.MAP, dataItem.getMajorType());
+            Map info = (Map) dataItem;
+
+            assertEquals(3, info.getKeys().size());
+            assertEquals(new UnicodeString(Build.FINGERPRINT),
+                    info.get(new UnicodeString("fingerprint")));
+            assertEquals(new UnsignedInteger(Settings.getId(context)),
+                    info.get(new UnicodeString("id")));
+            assertNull(info.get(new UnicodeString("default_hostname")));
+            assertVersionStartsWithCompileSdk(info, context);
+        }
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_correctApexVersion() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        PackageManager mockPackageManager = mock(PackageManager.class);
+        PackageInfo mockPackageInfo = new PackageInfo();
+        mockPackageInfo.setLongVersionCode(42L);
+
+        doReturn("com.android.rkpdapp").when(context).getPackageName();
+        doReturn(mockPackageManager).when(context).getPackageManager();
+        doReturn(mockPackageInfo)
+                .when(mockPackageManager)
+                .getPackageInfo(eq("com.android.rkpd"), eq(PackageManager.MATCH_APEX));
+
+        Settings.generateAndSetId(context);
         byte[] cbor = CborUtils.buildProvisioningInfo(context);
-        DataItem info = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
 
-        assertEquals(
-                info,
-                new CborBuilder()
-                    .addMap()
-                        .put("fingerprint", Build.FINGERPRINT)
-                        .put("id", Settings.getId(context))
-                        .put("version", context.getApplicationInfo().compileSdkVersion)
-                        .end()
-                    .build()
-                    .get(0));
+        assertEquals(new UnsignedInteger(42), info.get(new UnicodeString("version")));
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_noRkpdInPackageName() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        doReturn("com.example.app").when(context).getPackageName();
+
+        Settings.generateAndSetId(context);
+        byte[] cbor = CborUtils.buildProvisioningInfo(context);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
+
+        assertVersionStartsWithCompileSdk(info, context);
+    }
+
+    @Test
+    public void testBuildProvisioningInfo_prebuiltApexVersion() throws Exception {
+        Context context = spy(ApplicationProvider.getApplicationContext());
+        PackageManager mockPackageManager = mock(PackageManager.class);
+        PackageInfo mockPackageInfo = new PackageInfo();
+        mockPackageInfo.setLongVersionCode(99L);
+
+        doReturn("com.prebuilt.android.rkpdapp").when(context).getPackageName();
+        doReturn(mockPackageManager).when(context).getPackageManager();
+        doReturn(mockPackageInfo)
+                .when(mockPackageManager)
+                .getPackageInfo(eq("com.prebuilt.android.rkpd"), eq(PackageManager.MATCH_APEX));
+
+        Settings.generateAndSetId(context);
+        byte[] cbor = CborUtils.buildProvisioningInfo(context);
+        DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
+        Map info = (Map) dataItem;
+
+        assertEquals(new UnsignedInteger(99), info.get(new UnicodeString("version")));
+    }
+
+    private void assertVersionStartsWithCompileSdk(Map provisioningInfo, Context context) {
+        long version =
+                ((UnsignedInteger) provisioningInfo.get(new UnicodeString("version")))
+                        .getValue()
+                        .longValue();
+        assertThat((int) (version / 10_000_000L))
+                .isEqualTo(context.getApplicationInfo().compileSdkVersion);
     }
 }

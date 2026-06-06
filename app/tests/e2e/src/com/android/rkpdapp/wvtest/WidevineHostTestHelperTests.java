@@ -29,8 +29,10 @@ import androidx.work.ListenableWorker;
 import androidx.work.testing.TestWorkerBuilder;
 
 import com.android.compatibility.common.util.PropertyUtil;
+import com.android.rkpdapp.interfaces.ServerInterface;
 import com.android.rkpdapp.provisioner.WidevineProvisioner;
 
+import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -54,17 +56,26 @@ public class WidevineHostTestHelperTests {
         }
     }
 
+    @Before
+    public void setUp() {
+        assume()
+                .withMessage("Widevine Integration tests rely on network availability.")
+                .that(
+                    ServerInterface.isNetworkConnected(ApplicationProvider.getApplicationContext()))
+                .isTrue();
+    }
+
     private boolean isProvisioning4() {
-        if (PropertyUtil.getFirstApiLevel() < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Log.i(TAG, "First API level less than U: " + PropertyUtil.getFirstApiLevel());
+        try {
+            String provisioningModel = sDrm.getPropertyString("provisioningModel");
+            int oemCryptoApiVersion =
+                    Integer.parseInt(sDrm.getPropertyString("oemCryptoApiVersion"));
+            return provisioningModel.equals("BootCertificateChain");
+        } catch (Exception e) {
+            // Catch any exception thrown here to avoid crashing the test.
+            Log.i(TAG, "Device doesn't support provisioning 4.0.");
             return false;
         }
-        // Check SoC API level
-        if (PropertyUtil.getVsrApiLevel() < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Log.i(TAG, "VSR API level less than U: " + PropertyUtil.getFirstApiLevel());
-            return false;
-        }
-        return sDrm.getPropertyString("provisioningModel").equals("BootCertificateChain");
     }
 
     private boolean isProvisioned() {

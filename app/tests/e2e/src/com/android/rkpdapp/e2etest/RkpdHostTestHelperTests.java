@@ -40,6 +40,7 @@ import com.android.rkpdapp.interfaces.ServerInterface;
 import com.android.rkpdapp.interfaces.ServiceManagerInterface;
 import com.android.rkpdapp.interfaces.SystemInterface;
 import com.android.rkpdapp.provisioner.PeriodicProvisioner;
+import com.android.rkpdapp.provisioner.Provisioner;
 import com.android.rkpdapp.testutil.SystemInterfaceSelector;
 import com.android.rkpdapp.utils.Settings;
 import com.android.rkpdapp.utils.StatsProcessor;
@@ -111,7 +112,10 @@ public class RkpdHostTestHelperTests {
         mPeriodicProvisionerLock = PeriodicProvisioner.lock();
         Settings.clearPreferences(sContext);
         mKeyDao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
-        mKeyDao.deleteAllKeys();
+
+        try (AutoCloseable provisionerLock = Provisioner.lock()) {
+            mKeyDao.deleteAllKeys();
+        }
 
         mProvisioner = TestWorkerBuilder.from(
                 sContext,
@@ -128,7 +132,9 @@ public class RkpdHostTestHelperTests {
         Settings.clearPreferences(sContext);
 
         if (mKeyDao != null) {
-            mKeyDao.deleteAllKeys();
+            try (AutoCloseable provisionerLock = Provisioner.lock()) {
+                mKeyDao.deleteAllKeys();
+            }
         }
 
         KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
@@ -165,19 +171,21 @@ public class RkpdHostTestHelperTests {
     }
 
     @Test
-    public void provisionThenExpireThenProvisionAgain() {
+    public void provisionThenExpireThenProvisionAgain() throws Exception {
         assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());
 
         List<ProvisionedKey> keys = mKeyDao.getAllKeys();
 
         // Expire a key
-        keys.get(0).expirationTime = Instant.now().minusSeconds(60);
-        mKeyDao.updateKey(keys.get(0));
+        try (AutoCloseable lock = Provisioner.lock()) {
+            keys.get(0).expirationTime = Instant.now().minusSeconds(60);
+            mKeyDao.updateKey(keys.get(0));
 
-        // Mark two more keys as expiring soon
-        for (int i = 1; i < 3; ++i) {
-            keys.get(i).expirationTime = Instant.now().plusSeconds(60);
-            mKeyDao.updateKey(keys.get(i));
+            // Mark two more keys as expiring soon
+            for (int i = 1; i < 3; ++i) {
+                keys.get(i).expirationTime = Instant.now().plusSeconds(60);
+                mKeyDao.updateKey(keys.get(i));
+            }
         }
 
         assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());

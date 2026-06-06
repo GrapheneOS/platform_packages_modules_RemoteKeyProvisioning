@@ -30,6 +30,17 @@ import android.os.SystemProperties;
 import android.util.Base64;
 import android.util.Log;
 
+import co.nstant.in.cbor.CborBuilder;
+import co.nstant.in.cbor.CborDecoder;
+import co.nstant.in.cbor.CborEncoder;
+import co.nstant.in.cbor.CborException;
+import co.nstant.in.cbor.model.Array;
+import co.nstant.in.cbor.model.ByteString;
+import co.nstant.in.cbor.model.DataItem;
+import co.nstant.in.cbor.model.Map;
+import co.nstant.in.cbor.model.UnicodeString;
+import co.nstant.in.cbor.model.UnsignedInteger;
+
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -45,17 +56,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
-
-import co.nstant.in.cbor.CborBuilder;
-import co.nstant.in.cbor.CborDecoder;
-import co.nstant.in.cbor.CborEncoder;
-import co.nstant.in.cbor.CborException;
-import co.nstant.in.cbor.model.Array;
-import co.nstant.in.cbor.model.ByteString;
-import co.nstant.in.cbor.model.DataItem;
-import co.nstant.in.cbor.model.Map;
-import co.nstant.in.cbor.model.UnicodeString;
-import co.nstant.in.cbor.model.UnsignedInteger;
 
 /**
  * Command-line utility that verifies each KeyMint instance on this device is able to
@@ -141,6 +141,8 @@ public class RkpRegistrationCheck {
             IRemotelyProvisionedComponent binder = IRemotelyProvisionedComponent.Stub.asInterface(
                     ServiceManager.waitForDeclaredService(serviceName));
             byte[] csr = generateCsr(binder, eekResponse);
+            Log.i(TAG, "CSR: " + Base64.encodeToString(csr, Base64.URL_SAFE | Base64.NO_WRAP));
+
             X509Certificate[] certs = signCertificates(csr, eekResponse.getChallenge());
             Log.i(TAG, "Cert chain:");
             for (X509Certificate c : certs) {

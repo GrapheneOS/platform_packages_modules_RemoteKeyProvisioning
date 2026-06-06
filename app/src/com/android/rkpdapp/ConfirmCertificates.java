@@ -14,43 +14,70 @@
 package com.android.rkpdapp;
 
 import co.nstant.in.cbor.CborException;
+import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.ByteString;
+import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
 import com.android.rkpdapp.utils.CborUtils;
-import java.util.Locale;
+import java.util.List;
 import java.util.Optional;
 
 public class ConfirmCertificates {
-    /** The type of payload to be sent to the server. */
-    public enum PayloadType {
-        CERTIFICATE_BUNDLE,
-        DER_CERTIFICATE_CHAIN;
+    public static final UnicodeString HAL_INSTANCE_KEY = new UnicodeString("instance");
+    public static final UnicodeString ERROR_INFO_KEY = new UnicodeString("error_info");
+    public static final UnicodeString WARNING_INFO_KEY = new UnicodeString("warning_info");
+    public static final UnicodeString REASON_KEY = new UnicodeString("reason");
+    public static final UnicodeString STACK_TRACE_KEY = new UnicodeString("stack_trace");
+    public static final UnicodeString CHAINS_KEY = new UnicodeString("chains");
+    public static final UnicodeString CERTIFICATE_BUNDLE = new UnicodeString("certificate_bundle");
+    public static final UnicodeString DER_CERTIFICATE_CHAINS =
+            new UnicodeString("der_certificate_chains");
 
-        public String getValue() {
-            return name().toLowerCase(Locale.ROOT);
+    public abstract static class Payload {
+        private final UnicodeString label;
+        private final DataItem value;
+
+        Payload(UnicodeString label, DataItem value) {
+            this.label = label;
+            this.value = value;
+        }
+
+        public UnicodeString getLabel() {
+            return label;
+        }
+        public DataItem getValue() {
+            return value;
         }
     }
 
-    /** The payload to be sent to the server. */
-    private static class Payload {
-        /** The data to be sent to the server. */
-        private final byte[] data;
+    public static class DerCertificateChains extends Payload {
+        public DerCertificateChains(List<byte[]> derCertificateChains) {
+            super(DER_CERTIFICATE_CHAINS, encode(derCertificateChains));
+        }
 
-        /** The type of payload to be sent to the server. */
-        private final PayloadType payloadType;
+        public DerCertificateChains(byte[] derChain) {
+            this(derChain == null ? List.of() : List.of(derChain));
+        }
 
-        public Payload(byte[] data, PayloadType payloadType) {
-            if (data == null || data.length == 0) {
-                throw new IllegalArgumentException("Payload must not be null or empty.");
+        private static Map encode(List<byte[]> derCertificateChains) {
+            if (derCertificateChains == null) {
+                derCertificateChains = List.of();
             }
 
-            this.data = data;
-            this.payloadType = payloadType;
+            Array payloadArray = new Array();
+            for (byte[] certChain : derCertificateChains) {
+                payloadArray.add(new ByteString(certChain));
+            }
+            return new Map().put(CHAINS_KEY, payloadArray);
         }
     }
 
-    private static final String TAG = "RkpdConfirmCertificates";
+    public static class CertificateBundle extends Payload {
+        public CertificateBundle(byte[] certificateBundle) {
+            super(CERTIFICATE_BUNDLE, new ByteString(certificateBundle));
+        }
+    }
 
     /** The HAL instance that received the signed certificates. */
     private String halInstance;
@@ -58,52 +85,81 @@ public class ConfirmCertificates {
     /** The error reason if any. */
     private Optional<String> errorReason;
 
-    /** The payload to be sent to the server. */
+    /** The stack trace if captured. */
+    private Optional<String> stackTrace;
+
+    /** The payload if any. */
     private Optional<Payload> payload;
 
+    /** The kinds of outcome being confirmed by ConfirmCertificates. */
+    public enum Status {
+        SUCCESS,
+        ERROR,
+        WARNING
+    }
+
+    /** The outcome being confirmed by ConfirmCertificates. */
+    private Status status;
+
     private ConfirmCertificates(
-            String halInstance, Optional<String> errorReason, Optional<Payload> payload) {
-        if (halInstance == null || halInstance.isEmpty()) {
-            throw new IllegalArgumentException("HAL instance must not be null or empty.");
-        }
-        this.halInstance = halInstance;
+            String halInstance,
+            Optional<String> errorReason,
+            Optional<String> stackTrace,
+            Optional<Payload> payload,
+            Status status) {
+        this.halInstance = (halInstance == null || halInstance.isEmpty()) ? "unknown" : halInstance;
         this.errorReason = errorReason;
+        this.stackTrace = stackTrace;
         this.payload = payload;
+        this.status = status;
     }
 
-    public static ConfirmCertificates createSuccessInstance(String halInstance) {
-        return new ConfirmCertificates(halInstance, Optional.empty(), Optional.empty());
-    }
-
-    public static ConfirmCertificates createErrorInstance(
-            String halInstance, String errorReason, byte[] payload, PayloadType payloadType) {
-        if (errorReason == null || errorReason.isEmpty()) {
-            throw new IllegalArgumentException("Error reason must not be null or empty.");
-        }
-
+    public static ConfirmCertificates createSuccess(String halInstance) {
         return new ConfirmCertificates(
                 halInstance,
-                Optional.of(errorReason),
-                Optional.of(new Payload(payload, payloadType)));
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                Status.SUCCESS);
     }
 
-    public byte[] buildConfirmCertificatesInfo() throws CborException {
-        Map confirmCertificatesInfo =
-                new Map().put(new UnicodeString("instance"), new UnicodeString(halInstance));
-        if (errorReason.isPresent() && payload.isPresent()) {
-            confirmCertificatesInfo.put(
-                    new UnicodeString("error_info"),
-                    new Map()
-                            .put(new UnicodeString("reason"), new UnicodeString(errorReason.get()))
-                            .put(
-                                    new UnicodeString(payload.get().payloadType.getValue()),
-                                    new ByteString(payload.get().data)));
+    public static ConfirmCertificates create(
+            String halInstance, String reason, String stackTrace, Payload payload, Status status) {
+        // Maximum length of the reason allowed by the server is 256.
+        if (reason != null && reason.length() > 256) {
+            reason = reason.substring(0, 256);
         }
-        return CborUtils.encodeCbor(confirmCertificatesInfo);
+        return new ConfirmCertificates(
+                halInstance,
+                Optional.ofNullable(reason),
+                Optional.ofNullable(stackTrace),
+                Optional.ofNullable(payload),
+                status);
     }
 
-    /** Returns true if the instance is an error instance. */
-    public boolean isErrorInstance() {
-        return errorReason.isPresent();
+    public byte[] buildCborBytes() throws RkpdException {
+        Map confirmCertificatesInfo =
+                new Map().put(HAL_INSTANCE_KEY, new UnicodeString(halInstance));
+        if (status == Status.ERROR || status == Status.WARNING) {
+            Map errorInfo = new Map();
+            errorReason.ifPresent(r -> errorInfo.put(REASON_KEY, new UnicodeString(r)));
+            stackTrace.ifPresent(s -> errorInfo.put(STACK_TRACE_KEY, new UnicodeString(s)));
+            payload.ifPresent(p -> errorInfo.put(p.getLabel(), p.getValue()));
+            UnicodeString key = (status == Status.ERROR) ? ERROR_INFO_KEY : WARNING_INFO_KEY;
+            confirmCertificatesInfo.put(key, errorInfo);
+        }
+
+        try {
+            return CborUtils.encodeCbor(confirmCertificatesInfo);
+        } catch (CborException e) {
+            throw new RkpdException(
+                    RkpdException.ErrorCode.INTERNAL_ERROR,
+                    "Failed to CBOR encode ConfirmCertificatesInfo to bytes",
+                    e);
+        }
+    }
+
+    public Status getType() {
+        return status;
     }
 }

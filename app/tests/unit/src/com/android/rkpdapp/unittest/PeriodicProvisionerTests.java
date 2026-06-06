@@ -17,7 +17,6 @@
 package com.android.rkpdapp.unittest;
 
 import static com.google.common.truth.Truth.assertThat;
-
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -26,7 +25,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import android.content.Context;
-
+import android.platform.test.annotations.RequiresFlagsDisabled;
+import android.platform.test.annotations.RequiresFlagsEnabled;
+import android.platform.test.flag.junit.CheckFlagsRule;
+import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.work.Configuration;
@@ -36,7 +38,9 @@ import androidx.work.WorkManager;
 import androidx.work.testing.SynchronousExecutor;
 import androidx.work.testing.TestWorkerBuilder;
 import androidx.work.testing.WorkManagerTestInitHelper;
-
+import co.nstant.in.cbor.CborException;
+import co.nstant.in.cbor.model.Array;
+import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.BootReceiver;
 import com.android.rkpdapp.database.ProvisionedKey;
 import com.android.rkpdapp.database.ProvisionedKeyDao;
@@ -49,23 +53,19 @@ import com.android.rkpdapp.service.RegistrationBinder;
 import com.android.rkpdapp.testutil.FakeRkpServer;
 import com.android.rkpdapp.testutil.SystemPropertySetter;
 import com.android.rkpdapp.utils.Settings;
-
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.mockito.Mockito;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
-
-import co.nstant.in.cbor.CborException;
-import co.nstant.in.cbor.model.Array;
+import org.junit.After;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.mockito.Mockito;
 
 @RunWith(AndroidJUnit4.class)
 public class PeriodicProvisionerTests {
@@ -74,6 +74,9 @@ public class PeriodicProvisionerTests {
 
     private static Context sContext;
     private PeriodicProvisioner mProvisioner;
+
+    @Rule
+    public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
     @BeforeClass
     public static void init() {
@@ -171,17 +174,43 @@ public class PeriodicProvisionerTests {
     }
 
     @Test
-    public void provisionSuccess() throws Exception {
-        try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
-                FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
+    @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionSuccess_withoutReportDeviceReset() throws Exception {
+        try (FakeRkpServer fakeRkpServer =
+                new FakeRkpServer(
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
+                        FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
+                        FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface mockHal = mock(SystemInterface.class);
             doReturn("test-irpc").when(mockHal).getServiceName();
             doReturn(new byte[1]).when(mockHal).generateCsr(any(), any(), any());
             doReturn(5).when(mockHal).getBatchSize();
+            doReturn(FAKE_RKP_KEY).when(mockHal).generateKey(any());
+            doReturn("test-irpc").when(mockHal).getHalInstanceName();
 
-            ServiceManagerInterface.setInstances(new SystemInterface[]{mockHal});
+            ServiceManagerInterface.setInstances(new SystemInterface[] {mockHal});
+            assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionSuccess() throws Exception {
+        try (FakeRkpServer fakeRkpServer =
+                new FakeRkpServer(
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
+                        FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
+                        FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
+            saveUrlInSettings(fakeRkpServer);
+            SystemInterface mockHal = mock(SystemInterface.class);
+            doReturn("test-irpc").when(mockHal).getServiceName();
+            doReturn(new byte[1]).when(mockHal).generateCsr(any(), any(), any(), any());
+            doReturn(5).when(mockHal).getBatchSize();
+            doReturn(FAKE_RKP_KEY).when(mockHal).generateKey(any());
+            doReturn("test-irpc").when(mockHal).getHalInstanceName();
+
+            ServiceManagerInterface.setInstances(new SystemInterface[] {mockHal});
             assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());
         }
     }
@@ -227,32 +256,79 @@ public class PeriodicProvisionerTests {
     }
 
     @Test
-    public void provisioningExpiresOldKeys() throws Exception {
+    @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisioningExpiresOldKeys_withoutReportDeviceReset() throws Exception {
         ProvisionedKeyDao dao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
-        ProvisionedKey oldKey = new ProvisionedKey(new byte[1], "fake-irpc", new byte[2],
-                new byte[3],
-                Instant.now().minus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
+        ProvisionedKey oldKey =
+                new ProvisionedKey(
+                        new byte[1],
+                        "test-irpc",
+                        new byte[2],
+                        new byte[3],
+                        Instant.now().minus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
         // Add 2 hours so that this key does not get deleted in case getKeyWorker comes alive.
-        ProvisionedKey freshKey = new ProvisionedKey(new byte[11], "fake-irpc", new byte[12],
-                new byte[13],
-                Instant.now().plus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
+        ProvisionedKey freshKey =
+                new ProvisionedKey(
+                        new byte[11],
+                        "test-irpc",
+                        new byte[12],
+                        new byte[13],
+                        Instant.now().plus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
         dao.insertKeys(List.of(oldKey, freshKey));
-        assertThat(dao.getTotalKeysForIrpc("fake-irpc")).isEqualTo(2);
+        assertThat(dao.getTotalKeysForIrpc("test-irpc")).isEqualTo(2);
 
-        try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
-                FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
+        try (FakeRkpServer fakeRkpServer =
+                new FakeRkpServer(
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
+                        FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
+                        FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface mockHal = mock(SystemInterface.class);
             doReturn("test-irpc").when(mockHal).getServiceName();
             doReturn(new byte[1]).when(mockHal).generateCsr(any(), any(), any());
             doReturn(20).when(mockHal).getBatchSize();
-            ServiceManagerInterface.setInstances(new SystemInterface[]{mockHal});
+            doReturn(FAKE_RKP_KEY).when(mockHal).generateKey(any());
+            doReturn("test-irpc").when(mockHal).getHalInstanceName();
+            ServiceManagerInterface.setInstances(new SystemInterface[] {mockHal});
             assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());
         }
 
         // old key should be gone, fresh key hangs around
-        assertThat(dao.getTotalKeysForIrpc("fake-irpc")).isEqualTo(1);
+        assertThat(dao.getTotalKeysForIrpc("test-irpc")).isEqualTo(1);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisioningExpiresOldKeys() throws Exception {
+        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
+        ProvisionedKey oldKey = new ProvisionedKey(new byte[1], "test-irpc", new byte[2],
+                new byte[3],
+                Instant.now().minus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
+        // Add 2 hours so that this key does not get deleted in case getKeyWorker comes alive.
+        ProvisionedKey freshKey = new ProvisionedKey(new byte[11], "test-irpc", new byte[12],
+                new byte[13],
+                Instant.now().plus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
+        dao.insertKeys(List.of(oldKey, freshKey));
+        assertThat(dao.getTotalKeysForIrpc("test-irpc")).isEqualTo(2);
+
+        try (FakeRkpServer fakeRkpServer =
+                new FakeRkpServer(
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
+                        FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
+                        FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
+            saveUrlInSettings(fakeRkpServer);
+            SystemInterface mockHal = mock(SystemInterface.class);
+            doReturn("test-irpc").when(mockHal).getServiceName();
+            doReturn(new byte[1]).when(mockHal).generateCsr(any(), any(), any(), any());
+            doReturn(20).when(mockHal).getBatchSize();
+            doReturn(FAKE_RKP_KEY).when(mockHal).generateKey(any());
+            doReturn("test-irpc").when(mockHal).getHalInstanceName();
+            ServiceManagerInterface.setInstances(new SystemInterface[] {mockHal});
+            assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.success());
+        }
+
+        // old key should be gone, fresh key hangs around
+        assertThat(dao.getTotalKeysForIrpc("test-irpc")).isEqualTo(1);
     }
 
     @Test
@@ -280,7 +356,8 @@ public class PeriodicProvisionerTests {
     }
 
     @Test
-    public void provisionTwoHalsFirstFails() throws Exception {
+    @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsFirstFails_reportDeviceResetDisabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
                 FakeRkpServer.Response.FETCH_EEK_OK,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
@@ -305,7 +382,34 @@ public class PeriodicProvisionerTests {
     }
 
     @Test
-    public void provisionTwoHalsSecondFails() throws Exception {
+    @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsFirstFails_reportDeviceResetEnabled() throws Exception {
+        try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
+                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
+            saveUrlInSettings(fakeRkpServer);
+            SystemInterface firstHal = mock(SystemInterface.class);
+            doReturn("first").when(firstHal).getServiceName();
+            doReturn(20).when(firstHal).getBatchSize();
+            doThrow(new CborException("first hal failed")).when(firstHal).generateKey(any());
+
+            SystemInterface secondHal = mock(SystemInterface.class);
+            doReturn("second").when(secondHal).getServiceName();
+            doReturn(20).when(secondHal).getBatchSize();
+            doReturn(FAKE_RKP_KEY).when(secondHal).generateKey(any());
+            doReturn(new byte[3]).when(secondHal).generateCsr(any(), any(), any(), any());
+
+            ServiceManagerInterface.setInstances(new SystemInterface[]{firstHal, secondHal});
+            assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.failure());
+
+            verify(firstHal, never()).generateCsr(any(), any(), any(), any());
+            verify(secondHal).generateCsr(any(), any(), any(), any());
+        }
+    }
+
+    @Test
+    @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsSecondFails_reportDeviceResetDisabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
                 FakeRkpServer.Response.FETCH_EEK_OK,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
@@ -326,6 +430,32 @@ public class PeriodicProvisionerTests {
 
             verify(firstHal).generateCsr(any(), any(), any());
             verify(secondHal, never()).generateCsr(any(), any(), any());
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsSecondFails_reportDeviceResetEnabled() throws Exception {
+        try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
+                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
+            saveUrlInSettings(fakeRkpServer);
+            SystemInterface firstHal = mock(SystemInterface.class);
+            doReturn("first").when(firstHal).getServiceName();
+            doReturn(20).when(firstHal).getBatchSize();
+            doReturn(FAKE_RKP_KEY).when(firstHal).generateKey(any());
+            doReturn(new byte[42]).when(firstHal).generateCsr(any(), any(), any(), any());
+
+            SystemInterface secondHal = mock(SystemInterface.class);
+            doReturn("second").when(secondHal).getServiceName();
+            doReturn(20).when(secondHal).getBatchSize();
+            doThrow(new CborException("second hal failed")).when(secondHal).generateKey(any());
+
+            ServiceManagerInterface.setInstances(new SystemInterface[]{firstHal, secondHal});
+            assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.failure());
+
+            verify(firstHal).generateCsr(any(), any(), any(), any());
+            verify(secondHal, never()).generateCsr(any(), any(), any(), any());
         }
     }
 

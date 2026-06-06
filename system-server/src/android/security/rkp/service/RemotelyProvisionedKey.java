@@ -18,6 +18,7 @@ package android.security.rkp.service;
 
 import static android.annotation.SystemApi.Client.SYSTEM_SERVER;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.SystemApi;
 
@@ -26,14 +27,13 @@ import android.annotation.SystemApi;
  * implementation-specific binary key blobs and binary X.509 certificate chains.
  *
  * @see RegistrationProxy#getKeyAsync
- * @hide
  */
 @SystemApi(client = SYSTEM_SERVER)
 public class RemotelyProvisionedKey {
     private final byte[] mKeyBlob;
     private final byte[] mEncodedCertChain;
 
-    /** @hide */
+    @Hide
     protected RemotelyProvisionedKey(com.android.rkpdapp.RemotelyProvisionedKey key) {
         this.mKeyBlob = key.keyBlob;
         this.mEncodedCertChain = key.encodedCertChain;

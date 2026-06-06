@@ -22,6 +22,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.hardware.security.keymint.MacedPublicKey;
 import android.os.Build;
+import android.os.SystemProperties;
 import android.util.Log;
 import co.nstant.in.cbor.CborBuilder;
 import co.nstant.in.cbor.CborDecoder;
@@ -66,11 +67,10 @@ public class CborUtils {
      * is returned in a byte array.
      *
      * @param serverResp The CBOR blob received from the server which contains all signed
-     *                      certificate chains.
-     *
+     *     certificate chains.
      * @return A List object where each byte[] entry is an entire DER-encoded certificate chain.
      */
-    public static List<byte[]> parseSignedCertificates(byte[] serverResp) {
+    public static List<byte[]> parseSignedCertificates(byte[] serverResp) throws RkpdException {
         try {
             ByteArrayInputStream bais = new ByteArrayInputStream(serverResp);
             List<DataItem> dataItems = new CborDecoder(bais).decode();
@@ -99,12 +99,13 @@ public class CborUtils {
                 uniqueCertificateChains.add(concat.toByteArray());
             }
             return uniqueCertificateChains;
-        } catch (CborException e) {
-            Log.e(TAG, "CBOR decoding failed.", e);
-        } catch (IOException e) {
-            Log.e(TAG, "Writing bytes failed.", e);
+        } catch (CborException | IOException e) {
+            Log.e(TAG, "Failed to parse signed certificates", e);
+            throw new RkpdException(
+                    RkpdException.ErrorCode.INTERNAL_ERROR,
+                    "Failed to parse signed certificates",
+                    e);
         }
-        return null;
     }
 
     public static void checkType(DataItem item, MajorType majorType, String field)
@@ -143,13 +144,17 @@ public class CborUtils {
     public static byte[] buildProvisioningInfo(Context context) {
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            new CborEncoder(baos).encode(new CborBuilder()
-                    .addMap()
-                        .put("fingerprint", Build.FINGERPRINT)
-                        .put("id", Settings.getId(context))
-                        .put("version", getPackageVersion(context))
-                        .end()
-                    .build());
+            CborBuilder builder = new CborBuilder();
+            co.nstant.in.cbor.builder.MapBuilder<CborBuilder> mapBuilder = builder.addMap()
+                    .put("fingerprint", Build.FINGERPRINT)
+                    .put("id", Settings.getId(context))
+                    .put("version", getPackageVersion(context));
+
+            final String hostname = SystemProperties.get("remote_provisioning.hostname");
+            if (hostname != null && !hostname.isEmpty()) {
+                mapBuilder.put("default_hostname", hostname);
+            }
+            new CborEncoder(baos).encode(mapBuilder.end().build());
             return baos.toByteArray();
         } catch (CborException e) {
             Log.e(TAG, "CBOR serialization failed.", e);
@@ -159,14 +164,35 @@ public class CborUtils {
 
     private static long getPackageVersion(Context context) {
         String packageName = context.getPackageName();
+        // By convention, the RKPD APEX package name is a prefix for all of its current
+        // APK package names. However, the package names are not guaranteed to be the same
+        // on all devices. The prebuilt module will have a different name than the one built from
+        // source.
+        String target = "rkpd";
+        int index = packageName.indexOf(target);
+        // If we fail for some reason, at least give the server the information we can.
+        // Module version codes use the right-most 7 digits for other info and then the build
+        // API uses the next 1-3 digits.
+        long fallbackVersion = context.getApplicationInfo().compileSdkVersion * 10_000_000L;
+        if (index == -1) {
+            Log.w(TAG, "Error determining RKPD APEX package name for " + packageName
+                    + ". Falling back to build-API-derived version: " + fallbackVersion);
+            return fallbackVersion;
+        }
+
+        String apexPackageName = packageName.substring(0, index + target.length());
         try {
             return context
                 .getPackageManager()
-                .getPackageInfo(packageName, MATCH_APEX)
+                // PackageManager.getModuleInfo exists, but only works on builds where the apex is
+                // installed as prebuilt module vs built from source.
+                .getPackageInfo(apexPackageName, MATCH_APEX)
                 .getLongVersionCode();
         } catch (PackageManager.NameNotFoundException e) {
-            Log.e(TAG, "Error looking up package " + packageName, e);
-            return 0;
+            Log.w(TAG, "Error looking up package " + apexPackageName
+                    + ". Falling back to build-API-derived version: " + fallbackVersion, e);
+
+            return fallbackVersion;
         }
     }
 
@@ -176,7 +202,7 @@ public class CborUtils {
      * IRemotelyProvisionedComponent HAL AIDL files.
      */
     public static byte[] buildCertificateRequest(byte[] deviceInfo, byte[] challenge,
-            byte[] protectedData, byte[] macedKeysToSign, Map unverifiedDeviceInfo)
+            byte[] protectedData, byte[] macedKeysToSign, Map unverifiedDeviceInfoMap)
             throws RkpdException {
         // This CBOR library doesn't support adding already serialized CBOR structures into a
         // CBOR builder. Because of this, we have to first deserialize the provided parameters
@@ -189,7 +215,7 @@ public class CborUtils {
                     MajorType.ARRAY);
             Map verifiedDeviceInfoMap = (Map) decodeCbor(deviceInfo, "DeviceInfo", MajorType.MAP);
 
-            if (unverifiedDeviceInfo.get(new UnicodeString("fingerprint")) == null) {
+            if (unverifiedDeviceInfoMap.get(new UnicodeString("fingerprint")) == null) {
                 Log.e(TAG, "UnverifiedDeviceInfo is missing a fingerprint entry");
                 throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR,
                         "UnverifiedDeviceInfo missing fingerprint entry.");
@@ -200,7 +226,7 @@ public class CborUtils {
                     .addArray()
                         .addArray()
                             .add(verifiedDeviceInfoMap)
-                            .add(unverifiedDeviceInfo)
+                            .add(unverifiedDeviceInfoMap)
                             .end()
                         .add(challenge)
                         .add(protectedDataArray)
@@ -212,17 +238,6 @@ public class CborUtils {
             Log.e(TAG, "Malformed CBOR", e);
             throw new RkpdException(RkpdException.ErrorCode.INTERNAL_ERROR, "Malformed CBOR", e);
         }
-    }
-
-    /**
-     * Produce a CBOR Map object which contains the unverified device information for a certificate
-     * signing request.
-     *
-     * @return the CBOR Map object.
-     */
-    public static Map buildUnverifiedDeviceInfo() {
-        return new Map()
-                .put(new UnicodeString("fingerprint"), new UnicodeString(Build.FINGERPRINT));
     }
 
     /**

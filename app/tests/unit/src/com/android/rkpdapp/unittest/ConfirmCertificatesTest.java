@@ -13,10 +13,14 @@
  */
 package com.android.rkpdapp.unittest;
 
+import static com.android.rkpdapp.ConfirmCertificates.CHAINS_KEY;
+import static com.android.rkpdapp.ConfirmCertificates.ERROR_INFO_KEY;
+import static com.android.rkpdapp.ConfirmCertificates.HAL_INSTANCE_KEY;
+import static com.android.rkpdapp.ConfirmCertificates.REASON_KEY;
+import static com.android.rkpdapp.ConfirmCertificates.STACK_TRACE_KEY;
+import static com.android.rkpdapp.ConfirmCertificates.WARNING_INFO_KEY;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertThat;
-import static org.junit.Assert.assertThrows;
 
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
@@ -24,13 +28,17 @@ import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import co.nstant.in.cbor.CborDecoder;
 import co.nstant.in.cbor.CborException;
+import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.ByteString;
 import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.ConfirmCertificates;
-import com.android.rkpdapp.ConfirmCertificates.PayloadType;
+import com.android.rkpdapp.ConfirmCertificates.CertificateBundle;
+import com.android.rkpdapp.ConfirmCertificates.DerCertificateChains;
+import com.android.rkpdapp.ConfirmCertificates.Status;
+import com.android.rkpdapp.RkpdException;
 import java.io.ByteArrayInputStream;
 import java.util.List;
 import org.junit.Rule;
@@ -43,187 +51,304 @@ import org.junit.runner.RunWith;
 public class ConfirmCertificatesTest {
     private static final String HAL_INSTANCE = "default";
     private static final String ERROR_REASON = "test error";
-    private static final byte[] CBOR_CERT_CHAIN = new byte[] {0x01, 0x02, 0x03};
+    private static final byte[] PAYLOAD = new byte[] {0x01, 0x02, 0x03};
 
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
-    @Test
-    public void testCreateSuccessInstance() {
-        ConfirmCertificates successInstance =
-                ConfirmCertificates.createSuccessInstance(HAL_INSTANCE);
-        assertThat(successInstance.isErrorInstance()).isFalse();
-    }
-
-    @Test
-    public void testCreateErrorInstance() {
-        ConfirmCertificates errorInstance =
-                ConfirmCertificates.createErrorInstance(
-                        HAL_INSTANCE,
-                        ERROR_REASON,
-                        CBOR_CERT_CHAIN,
-                        PayloadType.CERTIFICATE_BUNDLE);
-        assertThat(errorInstance.isErrorInstance()).isTrue();
-    }
-
-    @Test
-    public void testCreateSuccessInstanceWithNullHal() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> ConfirmCertificates.createSuccessInstance(null));
-    }
-
-    @Test
-    public void testCreateSuccessInstanceWithEmptyHal() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> ConfirmCertificates.createSuccessInstance(""));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithNullHal() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                null,
-                                ERROR_REASON,
-                                CBOR_CERT_CHAIN,
-                                PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithEmptyHal() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                "", ERROR_REASON, CBOR_CERT_CHAIN, PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithNullErrorReason() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                HAL_INSTANCE,
-                                null,
-                                CBOR_CERT_CHAIN,
-                                PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithEmptyErrorReason() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                HAL_INSTANCE, "", CBOR_CERT_CHAIN, PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithNullCertChain() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                HAL_INSTANCE, ERROR_REASON, null, PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testCreateErrorInstanceWithEmptyCertChain() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        ConfirmCertificates.createErrorInstance(
-                                HAL_INSTANCE,
-                                ERROR_REASON,
-                                new byte[0],
-                                PayloadType.CERTIFICATE_BUNDLE));
-    }
-
-    @Test
-    public void testBuildConfirmCertificatesInfoSuccess() throws CborException {
-        ConfirmCertificates success = ConfirmCertificates.createSuccessInstance(HAL_INSTANCE);
-        byte[] encodedInfo = success.buildConfirmCertificatesInfo();
-
+    private static Map decodeCbor(byte[] encodedInfo) throws CborException {
         ByteArrayInputStream bais = new ByteArrayInputStream(encodedInfo);
         List<DataItem> dataItems = new CborDecoder(bais).decode();
         assertThat(dataItems.size()).isEqualTo(1);
         assertThat(dataItems.get(0)).isInstanceOf(Map.class);
-        Map map = (Map) dataItems.get(0);
+        return (Map) dataItems.get(0);
+    }
 
+    private static void verifyCertificateInfoWithBundle(
+            Map confirmCertificatesInfo,
+            String halInstance,
+            String reason,
+            String stackTrace,
+            byte[] payload,
+            UnicodeString infoKey) {
+        assertThat(confirmCertificatesInfo.getKeys()).hasSize(2);
+        assertThat(
+                        ((UnicodeString) confirmCertificatesInfo.get(HAL_INSTANCE_KEY))
+                                .getString())
+                .isEqualTo(halInstance);
+
+        Map errorInfo = (Map) confirmCertificatesInfo.get(infoKey);
+        int expectedErrorInfoSize = 0;
+        if (reason != null) {
+            expectedErrorInfoSize++;
+            assertThat(((UnicodeString) errorInfo.get(REASON_KEY)).getString()).isEqualTo(reason);
+        }
+        if (stackTrace != null) {
+            expectedErrorInfoSize++;
+            assertThat(((UnicodeString) errorInfo.get(STACK_TRACE_KEY)).getString())
+                    .isEqualTo(stackTrace);
+        }
+        if (payload != null) {
+            expectedErrorInfoSize++;
+            assertArrayEquals(
+                    payload,
+                    ((ByteString) errorInfo.get(ConfirmCertificates.CERTIFICATE_BUNDLE))
+                            .getBytes());
+        }
+        assertThat(errorInfo.getKeys()).hasSize(expectedErrorInfoSize);
+    }
+
+    private static void verifyCertificateInfoWithChains(
+            Map confirmCertificatesInfo,
+            String halInstance,
+            String reason,
+            String stackTrace,
+            List<byte[]> derCertChains,
+            UnicodeString infoKey) {
+        assertThat(confirmCertificatesInfo.getKeys()).hasSize(2);
+        assertThat(((UnicodeString) confirmCertificatesInfo.get(HAL_INSTANCE_KEY))
+                                .getString())
+                .isEqualTo(halInstance);
+
+        Map errorInfo = (Map) confirmCertificatesInfo.get(infoKey);
+        int expectedErrorInfoSize = 0;
+        if (reason != null) {
+            expectedErrorInfoSize++;
+            assertThat(((UnicodeString) errorInfo.get(REASON_KEY)).getString()).isEqualTo(reason);
+        }
+        if (stackTrace != null) {
+            expectedErrorInfoSize++;
+            assertThat(((UnicodeString) errorInfo.get(STACK_TRACE_KEY)).getString())
+                    .isEqualTo(stackTrace);
+        }
+        if (derCertChains != null) {
+            expectedErrorInfoSize++;
+            Map chainsMap = (Map) errorInfo.get(ConfirmCertificates.DER_CERTIFICATE_CHAINS);
+            Array chainsArray = (Array) chainsMap.get(CHAINS_KEY);
+            assertThat(chainsArray.getDataItems()).hasSize(derCertChains.size());
+            for (int i = 0; i < derCertChains.size(); ++i) {
+                assertArrayEquals(
+                        derCertChains.get(i),
+                        ((ByteString) chainsArray.getDataItems().get(i)).getBytes());
+            }
+        }
+        assertThat(errorInfo.getKeys()).hasSize(expectedErrorInfoSize);
+    }
+
+    @Test
+    public void buildCborBytesWithNullHalInstance() throws RkpdException, CborException {
+        ConfirmCertificates success = ConfirmCertificates.createSuccess(null);
+        byte[] encodedInfo = success.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        assertThat(map.getKeys().size()).isEqualTo(1);
+        assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
+                .isEqualTo("unknown");
+        assertThat(success.getType()).isEqualTo(Status.SUCCESS);
+    }
+
+    @Test
+    public void buildCborBytesWithEmptyHalInstance() throws RkpdException, CborException {
+        ConfirmCertificates success = ConfirmCertificates.createSuccess("");
+        byte[] encodedInfo = success.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        assertThat(map.getKeys().size()).isEqualTo(1);
+        assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
+                .isEqualTo("unknown");
+        assertThat(success.getType()).isEqualTo(Status.SUCCESS);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithEmptyStringErrorReason()
+            throws RkpdException, CborException {
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, "", null, new DerCertificateChains(PAYLOAD), Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, "", null, List.of(PAYLOAD), ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithNullPayload() throws RkpdException, CborException {
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, null, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, ERROR_REASON, null, null, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithEmptyPayload() throws RkpdException, CborException {
+        CertificateBundle payload = new CertificateBundle(new byte[0]);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, ERROR_REASON, null, new byte[0], ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesSuccess() throws RkpdException, CborException {
+        ConfirmCertificates success = ConfirmCertificates.createSuccess(HAL_INSTANCE);
+        byte[] encodedInfo = success.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
         assertThat(map.getKeys().size()).isEqualTo(1);
         assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
                 .isEqualTo(HAL_INSTANCE);
+        assertThat(success.getType()).isEqualTo(Status.SUCCESS);
     }
 
     @Test
-    public void testBuildConfirmCertificatesInfoErrorWithCertBundle() throws CborException {
-        ConfirmCertificates error =
-                ConfirmCertificates.createErrorInstance(
-                        HAL_INSTANCE,
-                        ERROR_REASON,
-                        CBOR_CERT_CHAIN,
-                        PayloadType.CERTIFICATE_BUNDLE);
-        byte[] encodedInfo = error.buildConfirmCertificatesInfo();
+    public void buildCborBytesErrorWithCertBundle() throws RkpdException, CborException {
+        CertificateBundle payload = new CertificateBundle(PAYLOAD);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
 
-        ByteArrayInputStream bais = new ByteArrayInputStream(encodedInfo);
-        List<DataItem> dataItems = new CborDecoder(bais).decode();
-        assertThat(dataItems.size()).isEqualTo(1);
-        assertThat(dataItems.get(0)).isInstanceOf(Map.class);
-        Map map = (Map) dataItems.get(0);
-
-        assertThat(map.getKeys().size()).isEqualTo(2);
-        assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
-                .isEqualTo(HAL_INSTANCE);
-
-        assertThat(map.get(new UnicodeString("error_info"))).isInstanceOf(Map.class);
-        Map errorInfo = (Map) map.get(new UnicodeString("error_info"));
-        assertThat(errorInfo.getKeys().size()).isEqualTo(2);
-        assertThat(((UnicodeString) errorInfo.get(new UnicodeString("reason"))).getString())
-                .isEqualTo(ERROR_REASON);
-        assertArrayEquals(
-                CBOR_CERT_CHAIN,
-                ((ByteString)
-                                errorInfo.get(
-                                        new UnicodeString(
-                                                PayloadType.CERTIFICATE_BUNDLE.getValue())))
-                        .getBytes());
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, ERROR_REASON, null, PAYLOAD, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
     }
 
     @Test
-    public void testBuildConfirmCertificatesInfoErrorWithDerChain() throws CborException {
-        ConfirmCertificates error =
-                ConfirmCertificates.createErrorInstance(
-                        HAL_INSTANCE,
-                        ERROR_REASON,
-                        CBOR_CERT_CHAIN,
-                        PayloadType.DER_CERTIFICATE_CHAIN);
-        byte[] encodedInfo = error.buildConfirmCertificatesInfo();
+    public void buildCborBytesErrorWithDerChain() throws RkpdException, CborException {
+        DerCertificateChains payload = new DerCertificateChains(PAYLOAD);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
 
-        ByteArrayInputStream bais = new ByteArrayInputStream(encodedInfo);
-        List<DataItem> dataItems = new CborDecoder(bais).decode();
-        assertThat(dataItems.size()).isEqualTo(1);
-        assertThat(dataItems.get(0)).isInstanceOf(Map.class);
-        Map map = (Map) dataItems.get(0);
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, List.of(PAYLOAD), ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
 
-        assertThat(map.getKeys().size()).isEqualTo(2);
-        assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
-                .isEqualTo(HAL_INSTANCE);
+    @Test
+    public void buildCborBytesErrorWithStackTrace() throws RkpdException, CborException {
+        CertificateBundle payload = new CertificateBundle(PAYLOAD);
+        String stackTrace = "stack trace";
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, stackTrace, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, ERROR_REASON, stackTrace, PAYLOAD, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
 
-        assertThat(map.get(new UnicodeString("error_info"))).isInstanceOf(Map.class);
-        Map errorInfo = (Map) map.get(new UnicodeString("error_info"));
-        assertThat(errorInfo.getKeys().size()).isEqualTo(2);
-        assertThat(((UnicodeString) errorInfo.get(new UnicodeString("reason"))).getString())
-                .isEqualTo(ERROR_REASON);
-        assertArrayEquals(
-                CBOR_CERT_CHAIN,
-                ((ByteString)
-                                errorInfo.get(
-                                        new UnicodeString(
-                                                PayloadType.DER_CERTIFICATE_CHAIN.getValue())))
-                        .getBytes());
+    @Test
+    public void buildCborBytesErrorWithNullErrorReason() throws RkpdException, CborException {
+        DerCertificateChains payload = new DerCertificateChains(PAYLOAD);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, null, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, null, null, List.of(PAYLOAD), ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithTruncatedReason() throws RkpdException, CborException {
+        String longReason = new String(new char[300]).replace('\0', 'A');
+        String truncatedReason = longReason.substring(0, 256);
+        CertificateBundle payload = new CertificateBundle(PAYLOAD);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, longReason, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, truncatedReason, null, PAYLOAD, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithMultipleDerChains() throws RkpdException, CborException {
+        byte[] payload2 = new byte[] {0x04, 0x05, 0x06};
+        List<byte[]> chains = List.of(PAYLOAD, payload2);
+        DerCertificateChains payload = new DerCertificateChains(chains);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, chains, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithEmptyDerChains() throws RkpdException, CborException {
+        List<byte[]> chains = List.of();
+        DerCertificateChains payload = new DerCertificateChains(chains);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, chains, ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithNullDerChainsList() throws RkpdException, CborException {
+        DerCertificateChains payload = new DerCertificateChains((List<byte[]>) null);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, List.of(), ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesErrorWithNullDerChain() throws RkpdException, CborException {
+        DerCertificateChains payload = new DerCertificateChains((byte[]) null);
+        ConfirmCertificates error = ConfirmCertificates.create(
+                HAL_INSTANCE, ERROR_REASON, null, payload, Status.ERROR);
+        byte[] encodedInfo = error.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, List.of(), ERROR_INFO_KEY);
+        assertThat(error.getType()).isEqualTo(Status.ERROR);
+    }
+
+    @Test
+    public void buildCborBytesWarningWithDerChain() throws RkpdException, CborException {
+        DerCertificateChains payload = new DerCertificateChains(PAYLOAD);
+        ConfirmCertificates warning =
+                ConfirmCertificates.create(
+                        HAL_INSTANCE, ERROR_REASON, null, payload, Status.WARNING);
+        byte[] encodedInfo = warning.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithChains(
+                map, HAL_INSTANCE, ERROR_REASON, null, List.of(PAYLOAD), WARNING_INFO_KEY);
+        assertThat(warning.getType()).isEqualTo(Status.WARNING);
+    }
+
+    @Test
+    public void buildCborBytesWarningWithCertBundle() throws RkpdException, CborException {
+        CertificateBundle payload = new CertificateBundle(PAYLOAD);
+        ConfirmCertificates warning =
+                ConfirmCertificates.create(
+                        HAL_INSTANCE, ERROR_REASON, null, payload, Status.WARNING);
+        byte[] encodedInfo = warning.buildCborBytes();
+
+        Map map = decodeCbor(encodedInfo);
+        verifyCertificateInfoWithBundle(
+                map, HAL_INSTANCE, ERROR_REASON, null, PAYLOAD, WARNING_INFO_KEY);
+        assertThat(warning.getType()).isEqualTo(Status.WARNING);
     }
 }
