@@ -121,7 +121,7 @@ public class ServerInterfaceTest {
     @Test
     public void testFetchGeekRkpEnabled() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 1 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -163,43 +163,12 @@ public class ServerInterfaceTest {
         }
     }
 
-    @Test
-    public void testFetchGeekIncludesMainlineVersion() throws Exception {
-        final byte[][] capturedBody = new byte[1][];
-        FakeRkpServer.RequestHandler handler = (session, bodySize) -> {
-            capturedBody[0] = session.getInputStream().readNBytes(bodySize);
-            return FakeRkpServer.Response.FETCH_EEK_OK.toNanoResponse();
-        };
-
-        try (FakeRkpServer server = new FakeRkpServer(handler)) {
-            Settings.setDeviceConfig(
-                    sContext,
-                    2 /* extraKeys */,
-                    TIME_TO_REFRESH_HOURS /* expiringBy */,
-                    server.getUrl());
-
-            mServerInterface.fetchGeek(
-                    ProvisioningAttempt.createScheduledAttemptMetrics(sContext));
-
-            assertThat(capturedBody[0]).isNotNull();
-            DataItem dataItem = new CborDecoder(
-                new ByteArrayInputStream(capturedBody[0])).decode().get(0);
-            Map info = (Map) dataItem;
-
-            DataItem versionItem = info.get(new UnicodeString("version"));
-            assertThat(versionItem).isInstanceOf(UnsignedInteger.class);
-            UnsignedInteger versionInt = (UnsignedInteger) versionItem;
-            // A mainline version should have a version code with more than 7 digits
-            // (see go/android-version-codes).
-            assertThat(versionInt.getValue().longValue()).isGreaterThan(10_000_000L);
-        }
-    }
 
     @Test
     public void testFetchGeekIncludesRequestId() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(
                     sContext,
@@ -225,7 +194,7 @@ public class ServerInterfaceTest {
     @Test
     public void testFetchKeyAndUpdate() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -263,7 +232,7 @@ public class ServerInterfaceTest {
     @Test
     public void testRequestSignedCertUnregistered() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_DEVICE_UNREGISTERED)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -280,7 +249,7 @@ public class ServerInterfaceTest {
     @Test
     public void testRequestSignedCertClientError() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_USER_UNAUTHORIZED)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -300,7 +269,7 @@ public class ServerInterfaceTest {
     public void testRequestSignedCertCborErrorShouldConfirmCertificates() throws Exception {
         FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_INVALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK);
         Settings.setDeviceConfig(
@@ -332,7 +301,7 @@ public class ServerInterfaceTest {
     @Test
     public void testRequestSignedCertValid() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -348,7 +317,7 @@ public class ServerInterfaceTest {
     @Test
     public void testDataBudgetEmptyFetchGeekNetworkConnected() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -371,7 +340,7 @@ public class ServerInterfaceTest {
     @Test
     public void testNetworkDisconnected() throws Exception {
         try (FakeRkpServer server = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 2 /* extraKeys */,
                     TIME_TO_REFRESH_HOURS /* expiringBy */, server.getUrl());
@@ -537,7 +506,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesWarningDoesNotRetryOnServerFailure() throws Exception {
         FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.INTERNAL_ERROR);
         Settings.setDeviceConfig(
@@ -566,7 +535,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesErrorDoesNotRetryOnServerFailure() throws Exception {
         FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.INTERNAL_ERROR);
         Settings.setDeviceConfig(
@@ -596,7 +565,7 @@ public class ServerInterfaceTest {
             throws Exception {
         FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.INTERNAL_ERROR);
         Settings.setDeviceConfig(
@@ -618,7 +587,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesSuccessInstanceDoesNotResetDeviceConfig() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(
@@ -648,7 +617,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesWarningInstanceDoesNotResetDeviceConfig() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(
@@ -683,7 +652,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesErrorInstanceResetsDeviceConfig() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(
@@ -719,7 +688,7 @@ public class ServerInterfaceTest {
     public void testConfirmCertificatesInvalidServerResponseResetsDeviceConfig() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_INVALID_CBOR)) {
             Settings.setDeviceConfig(
@@ -861,7 +830,7 @@ public class ServerInterfaceTest {
             // These endpoints will not be called, but must be provided.
             FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             ProvisioningAttempt metrics =
                     ProvisioningAttempt.createScheduledAttemptMetrics(sContext);

@@ -79,7 +79,6 @@ public class FakeRkpServer implements AutoCloseable {
 
     public static class Response {
         // canned responses for :fetchEekChain
-        public static final Response FETCH_EEK_OK = new Response(EEK_RESPONSE_OK);
         public static final Response FETCH_EEK_OK_WITH_URL = new Response(0, "dynamic");
         public static final Response FETCH_EEK_RKP_DISABLED =
                 new Response(EEK_RESPONSE_RKP_DISABLED);
