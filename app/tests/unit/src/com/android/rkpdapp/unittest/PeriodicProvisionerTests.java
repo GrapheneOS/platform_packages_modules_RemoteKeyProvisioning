@@ -334,7 +334,7 @@ public class PeriodicProvisionerTests {
     @Test
     public void provisionTwoHalsBothFail() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface firstHal = mock(SystemInterface.class);
@@ -359,7 +359,7 @@ public class PeriodicProvisionerTests {
     @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisionTwoHalsFirstFails_reportDeviceResetDisabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface firstHal = mock(SystemInterface.class);
@@ -385,7 +385,7 @@ public class PeriodicProvisionerTests {
     @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisionTwoHalsFirstFails_reportDeviceResetEnabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface firstHal = mock(SystemInterface.class);
@@ -411,7 +411,7 @@ public class PeriodicProvisionerTests {
     @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisionTwoHalsSecondFails_reportDeviceResetDisabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface firstHal = mock(SystemInterface.class);
@@ -437,7 +437,7 @@ public class PeriodicProvisionerTests {
     @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisionTwoHalsSecondFails_reportDeviceResetEnabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
-                FakeRkpServer.Response.FETCH_EEK_OK,
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
             SystemInterface firstHal = mock(SystemInterface.class);
