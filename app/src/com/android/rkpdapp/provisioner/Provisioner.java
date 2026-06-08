@@ -117,6 +117,8 @@ public class Provisioner {
      */
     public void provisionKeys(ProvisioningAttempt metrics, SystemInterface systemInterface,
             GeekResponse geekResponse) throws CborException, RkpdException, InterruptedException {
+        Optional<Exception> attestationWarning = Optional.empty();
+        List<byte[]> fetchedCertChains = null;
         try (AutoCloseableLock lock = lock()) {
             int keysRequired = calculateKeysRequired(metrics, systemInterface.getServiceName());
             Log.i(TAG, "Requested number of keys for provisioning: " + keysRequired);
@@ -129,6 +131,7 @@ public class Provisioner {
             checkForInterrupts();
             List<byte[]> certChains = fetchCertificates(metrics, keysGenerated, systemInterface,
                     geekResponse);
+            fetchedCertChains = certChains;
             checkForInterrupts();
             List<ProvisionedKey> keys =
                     associateCertsWithKeys(certChains, keysGenerated, systemInterface,
@@ -147,7 +150,7 @@ public class Provisioner {
                 // fetched.
                 mKeyDao.insertOrUpdateKey(testKey);
                 try {
-                    generateAttestationCertificate(
+                    attestationWarning = generateAttestationCertificate(
                             testKey.publicKey,
                             certChains,
                             geekResponse.requestId,
@@ -176,23 +179,45 @@ public class Provisioner {
         }
 
         metrics.setStatus(ProvisioningAttempt.Status.KEYS_SUCCESSFULLY_PROVISIONED);
-        new ServerInterface(mContext, mIsAsync)
-            .confirmCertificates(
-                ConfirmCertificates.createSuccess(systemInterface.getHalInstanceName()),
-                geekResponse.requestId,
-                metrics);
+        sendNonErrorConfirmCertificates(
+                attestationWarning, fetchedCertChains, geekResponse, metrics, systemInterface);
+
     }
 
-    private void generateAttestationCertificate(
+    private void sendNonErrorConfirmCertificates(
+            Optional<Exception> attestationWarning,
+            List<byte[]> fetchedCertChains,
+            GeekResponse geekResponse,
+            ProvisioningAttempt metrics,
+            SystemInterface systemInterface) throws RkpdException, InterruptedException {
+        if (attestationWarning.isPresent() && fetchedCertChains != null) {
+            new ServerInterface(mContext, mIsAsync)
+                .confirmCertificatesWithException(
+                        Optional.of(systemInterface),
+                        attestationWarning.get(),
+                        new DerCertificateChains(fetchedCertChains),
+                        geekResponse.requestId,
+                        metrics,
+                        ConfirmCertificates.Status.WARNING);
+        } else {
+            new ServerInterface(mContext, mIsAsync)
+                .confirmCertificates(
+                    ConfirmCertificates.createSuccess(systemInterface.getHalInstanceName()),
+                    geekResponse.requestId,
+                    metrics);
+        }
+    }
+
+    private Optional<Exception> generateAttestationCertificate(
             byte[] expectedAttestationPublicKey, List<byte[]> certChains, String requestId,
             ProvisioningAttempt metrics, SystemInterface systemInterface)
             throws RkpdException, InterruptedException {
         if (!Flags.enableFeedbackLoop()) {
-            return;
+            return Optional.empty();
         }
         if (!systemInterface.getHalInstanceName().equals("default")
                 && !systemInterface.getHalInstanceName().equals("strongbox")) {
-            return;
+            return Optional.empty();
         }
 
         String keyAlias = KEY_ALIAS_PREFIX + "_" + systemInterface.getHalInstanceName();
@@ -207,7 +232,7 @@ public class Provisioner {
             IOException | NoSuchAlgorithmException e) {
             Log.e(TAG, "Error loading keystore or removing existing rkpd assigned keys. " +
                     "Skipping certificate confirmation.", e);
-            return;
+            return Optional.empty();
         }
 
         try {
@@ -222,27 +247,25 @@ public class Provisioner {
                 X509Certificate leaf = (X509Certificate) attestationCertChain[0];
                 X509Certificate root =
                         (X509Certificate) attestationCertChain[attestationCertChain.length - 1];
-                String chainInfo = "Chain length: " + attestationCertChain.length
-                        + ", Root issuer: " + root.getIssuerX500Principal().getName()
-                        + ", Leaf issuer: " + leaf.getIssuerX500Principal().getName()
-                        + ", Leaf subject: " + leaf.getSubjectX500Principal().getName();
-                throw new RkpdException(
-                        RkpdException.ErrorCode.INTERNAL_ERROR,
-                        "RKP certificate public key does not match expected"
-                            + " public key. " + chainInfo);
+                String chainInfo =
+                        "Chain length: "
+                                + attestationCertChain.length
+                                + ", Root issuer: "
+                                + root.getIssuerX500Principal().getName()
+                                + ", Leaf issuer: "
+                                + leaf.getIssuerX500Principal().getName()
+                                + ", Leaf subject: "
+                                + leaf.getSubjectX500Principal().getName();
+                return Optional.of(new RkpdException(
+                                        RkpdException.ErrorCode.INTERNAL_ERROR,
+                                        "RKP certificate public key does not match expected"
+                                                + " public key. "
+                                                + chainInfo));
             }
         } catch (Exception e) {
             if (e instanceof RkpdException rkpdException && rkpdException.getErrorCode() ==
                     RkpdException.ErrorCode.TRANSIENT_ERROR) {
-                new ServerInterface(mContext, mIsAsync)
-                    .confirmCertificatesWithException(
-                            Optional.of(systemInterface),
-                            e,
-                            new DerCertificateChains(certChains),
-                            requestId,
-                            metrics,
-                            ConfirmCertificates.Status.WARNING);
-                return;
+                return Optional.of(e);
             }
             new ServerInterface(mContext, mIsAsync)
                 .confirmCertificatesWithException(
@@ -254,6 +277,7 @@ public class Provisioner {
                         ConfirmCertificates.Status.ERROR);
             throw e;
         }
+        return Optional.empty();
     }
 
     /**

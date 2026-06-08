@@ -718,7 +718,7 @@ public class ProvisionerTest {
 
     @Test
     @RequiresFlagsEnabled({Flags.FLAG_ENABLE_FEEDBACK_LOOP, Flags.FLAG_REPORT_DEVICE_RESET})
-    public void testAttestationKeyMismatchTriggersConfirmCertificatesAndDeletesKeys()
+    public void testAttestationKeyMismatchTriggersConfirmCertificatesAndKeepsKeys()
             throws Exception {
         Array cborCertChains =
                 new Array()
@@ -764,19 +764,12 @@ public class ProvisionerTest {
                         }
                     };
 
-            RkpdException e =
-                    assertThrows(
-                            RkpdException.class,
-                            () -> testProvisioner.provisionKeys(atom, mockSystem, geekResponse));
+            testProvisioner.provisionKeys(atom, mockSystem, geekResponse);
 
-            assertThat(e.getErrorCode()).isEqualTo(RkpdException.ErrorCode.INTERNAL_ERROR);
-            assertThat(e)
-                    .hasMessageThat()
-                    .contains("RKP certificate public key does not match expected");
             // Confirm that confirmCertificates was called.
             assertThat(server.getCapturedUri()).contains(":confirmCertificates");
-            // Verify that the keys were deleted.
-            assertThat(mKeyDao.getAllKeys()).isEmpty();
+            // Verify that the keys were not deleted.
+            assertThat(mKeyDao.getAllKeys()).isNotEmpty();
         }
     }
 
