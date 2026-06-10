@@ -145,7 +145,7 @@ public class ProvisionerTest {
     @Test
     @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void testProvisionerUsesCorrectBatchSize_withoutReportDeviceReset() throws Exception {
-        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK,
+        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 20, Duration.ofDays(1), server.getUrl());
             final int batchSize = 13;
@@ -170,7 +170,7 @@ public class ProvisionerTest {
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void testProvisionerUsesCorrectBatchSize() throws Exception {
-        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK,
+        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 20, Duration.ofDays(1), server.getUrl());
             final int batchSize = 13;
@@ -194,7 +194,7 @@ public class ProvisionerTest {
 
     @Test
     public void testProvisionerHandlesExceptionOnGetBatchSize() throws Exception {
-        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK,
+        try (FakeRkpServer server = new FakeRkpServer(FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             Settings.setDeviceConfig(sContext, 20, Duration.ofDays(1), server.getUrl());
             ProvisioningAttempt atom = ProvisioningAttempt.createScheduledAttemptMetrics(sContext);
@@ -311,7 +311,7 @@ public class ProvisionerTest {
 
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             // Need to provision 2 keys to match the 2 certs from the server
@@ -366,7 +366,7 @@ public class ProvisionerTest {
 
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             // Need to provision 2 keys to match the 2 certs from the server
@@ -422,7 +422,7 @@ public class ProvisionerTest {
 
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 20, Duration.ofDays(1), server.getUrl());
@@ -475,7 +475,7 @@ public class ProvisionerTest {
 
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 20, Duration.ofDays(1), server.getUrl());
@@ -514,7 +514,7 @@ public class ProvisionerTest {
             throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -557,7 +557,7 @@ public class ProvisionerTest {
             throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -607,7 +607,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -670,7 +670,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -718,7 +718,7 @@ public class ProvisionerTest {
 
     @Test
     @RequiresFlagsEnabled({Flags.FLAG_ENABLE_FEEDBACK_LOOP, Flags.FLAG_REPORT_DEVICE_RESET})
-    public void testAttestationKeyMismatchTriggersConfirmCertificatesAndDeletesKeys()
+    public void testAttestationKeyMismatchTriggersConfirmCertificatesAndKeepsKeys()
             throws Exception {
         Array cborCertChains =
                 new Array()
@@ -731,7 +731,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -764,19 +764,12 @@ public class ProvisionerTest {
                         }
                     };
 
-            RkpdException e =
-                    assertThrows(
-                            RkpdException.class,
-                            () -> testProvisioner.provisionKeys(atom, mockSystem, geekResponse));
+            testProvisioner.provisionKeys(atom, mockSystem, geekResponse);
 
-            assertThat(e.getErrorCode()).isEqualTo(RkpdException.ErrorCode.INTERNAL_ERROR);
-            assertThat(e)
-                    .hasMessageThat()
-                    .contains("RKP certificate public key does not match expected");
             // Confirm that confirmCertificates was called.
             assertThat(server.getCapturedUri()).contains(":confirmCertificates");
-            // Verify that the keys were deleted.
-            assertThat(mKeyDao.getAllKeys()).isEmpty();
+            // Verify that the keys were not deleted.
+            assertThat(mKeyDao.getAllKeys()).isNotEmpty();
         }
     }
 
@@ -796,7 +789,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -852,7 +845,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -897,7 +890,7 @@ public class ProvisionerTest {
             throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -938,7 +931,7 @@ public class ProvisionerTest {
             throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -987,7 +980,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -1053,7 +1046,7 @@ public class ProvisionerTest {
         FakeRkpServer.Response signCertsResponse = new FakeRkpServer.Response(base64Encoded);
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         signCertsResponse,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -1113,7 +1106,7 @@ public class ProvisionerTest {
             throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
@@ -1147,7 +1140,7 @@ public class ProvisionerTest {
     public void testGenerateAttestationCertificateNotCalledWhenFlagIsDisabled() throws Exception {
         try (FakeRkpServer server =
                 new FakeRkpServer(
-                        FakeRkpServer.Response.FETCH_EEK_OK,
+                        FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                         FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR,
                         FakeRkpServer.Response.CONFIRM_CERTS_OK)) {
             Settings.setDeviceConfig(sContext, 1, Duration.ofDays(1), server.getUrl());
