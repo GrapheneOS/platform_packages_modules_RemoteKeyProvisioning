@@ -22,7 +22,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 import android.platform.test.annotations.Presubmit;
+
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import com.android.rkpdapp.GeekResponse;
+import com.android.rkpdapp.testutil.ActiveTestRule;
+
 import co.nstant.in.cbor.CborBuilder;
 import co.nstant.in.cbor.CborEncoder;
 import co.nstant.in.cbor.model.Array;
@@ -31,18 +36,22 @@ import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
 import co.nstant.in.cbor.model.UnsignedInteger;
-import com.android.rkpdapp.GeekResponse;
+
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
 
 /** Unit tests for {@link GeekResponse}. */
 @RunWith(AndroidJUnit4.class)
 public class GeekResponseTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private static final byte[] CHALLENGE = new byte[] {0x0a, 0x0b, 0x0c};
     private static final int TEST_EXTRA_KEYS = 18;
     private static final int TEST_TIME_TO_REFRESH_HOURS = 42;

@@ -27,9 +27,11 @@ import static org.mockito.Mockito.when;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.android.rkpdapp.database.ProvisionedKeyDao;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.utils.StatsProcessor;
 
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -37,6 +39,8 @@ import java.time.Instant;
 
 @RunWith(AndroidJUnit4.class)
 public class StatsProcessorTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private static final String SERVICE_NAME = "not a service name";
 
     private ProvisionedKeyDao mKeyDao;

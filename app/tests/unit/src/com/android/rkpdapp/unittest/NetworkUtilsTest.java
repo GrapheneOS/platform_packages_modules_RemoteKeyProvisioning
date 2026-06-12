@@ -24,6 +24,7 @@ import android.content.pm.PackageManager;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
 
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.testutil.SystemPropertySetter;
 import com.android.rkpdapp.utils.NetworkUtils;
 
@@ -35,6 +36,8 @@ import org.mockito.Mockito;
 
 @RunWith(JUnit4.class)
 public class NetworkUtilsTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 

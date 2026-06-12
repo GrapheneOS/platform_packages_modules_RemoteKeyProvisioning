@@ -25,12 +25,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.android.rkpdapp.RkpdException;
 import com.android.rkpdapp.RkpdException.ErrorCode;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class RkpdExceptionTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     @Presubmit
     @Test
     public void handlesUnknownHttpStatus() {
