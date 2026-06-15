@@ -25,6 +25,7 @@ android_test {
         "androidx.test.rules",
         "platform-test-annotations",
         "truth",
+        "RkpdAppTestUtil",
     ],
     platform_apis: true,
     test_suites: [

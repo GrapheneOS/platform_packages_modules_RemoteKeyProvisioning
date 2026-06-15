@@ -22,13 +22,17 @@ import android.os.SystemClock;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.utils.StopWatch;
 
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class StopWatchTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     @Test
     public void testIsRunning() {
         StopWatch stopWatch = new StopWatch("test");

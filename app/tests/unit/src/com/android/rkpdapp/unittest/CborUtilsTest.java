@@ -17,6 +17,7 @@
 package com.android.rkpdapp.unittest;
 
 import static com.google.common.truth.Truth.assertThat;
+
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -30,13 +31,21 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.SystemProperties;
 import android.platform.test.annotations.Presubmit;
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import com.android.rkpd.flags.Flags;
+import com.android.rkpdapp.RkpdException;
+import com.android.rkpdapp.testutil.ActiveTestRule;
+import com.android.rkpdapp.testutil.SystemPropertySetter;
+import com.android.rkpdapp.utils.CborUtils;
+import com.android.rkpdapp.utils.Settings;
+
 import co.nstant.in.cbor.CborBuilder;
 import co.nstant.in.cbor.CborDecoder;
 import co.nstant.in.cbor.CborEncoder;
@@ -47,22 +56,21 @@ import co.nstant.in.cbor.model.MajorType;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
 import co.nstant.in.cbor.model.UnsignedInteger;
-import com.android.rkpd.flags.Flags;
-import com.android.rkpdapp.RkpdException;
-import com.android.rkpdapp.testutil.SystemPropertySetter;
-import com.android.rkpdapp.utils.CborUtils;
-import com.android.rkpdapp.utils.Settings;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.util.ArrayList;
-import java.util.List;
+
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+
 @RunWith(AndroidJUnit4.class)
 public class CborUtilsTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private ByteArrayOutputStream mBaos;
 
     @Rule

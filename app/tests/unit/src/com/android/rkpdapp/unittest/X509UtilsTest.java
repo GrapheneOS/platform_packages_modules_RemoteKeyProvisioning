@@ -19,14 +19,24 @@ package com.android.rkpdapp.unittest;
 import static com.android.rkpdapp.unittest.Utils.generateEcdsaKeyPair;
 import static com.android.rkpdapp.unittest.Utils.getP256PubKeyFromBytes;
 import static com.android.rkpdapp.unittest.Utils.signPublicKey;
+
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+
 import static org.junit.Assert.assertThrows;
 
 import android.util.Base64;
+
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+
 import com.android.rkpdapp.RkpdException;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.utils.X509Utils;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -37,11 +47,11 @@ import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
-import org.junit.Test;
-import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class X509UtilsTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
 
     @Test
     public void testFormatX509Certs() throws Exception {

@@ -39,6 +39,7 @@ import com.android.rkpdapp.interfaces.ServiceManagerInterface;
 import com.android.rkpdapp.interfaces.SystemInterface;
 import com.android.rkpdapp.provisioner.Provisioner;
 import com.android.rkpdapp.service.RegistrationBinder;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -54,6 +55,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class RegistrationBinderStressTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private static final int NUM_THREADS = Math.min(16, Runtime.getRuntime().availableProcessors());
     private static final Duration STRESS_THREAD_TIME_LIMIT = Duration.ofSeconds(60);
     private static final String SERVICE = IRemotelyProvisionedComponent.DESCRIPTOR + "/default";

@@ -23,7 +23,9 @@ import android.util.Base64;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.android.rkpdapp.database.ProvisionedKey;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -34,6 +36,8 @@ import java.util.Random;
 
 @RunWith(AndroidJUnit4.class)
 public class ProvisionedKeyTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private static final Random sRandom = new Random();
 
     private static byte[] randBytes() {
