@@ -13,6 +13,7 @@
  */
 package com.android.rkpdapp.unittest;
 
+import static com.android.rkpdapp.ConfirmCertificates.ACTIVE_INSTRUMENTATION_TESTS_KEY;
 import static com.android.rkpdapp.ConfirmCertificates.CHAINS_KEY;
 import static com.android.rkpdapp.ConfirmCertificates.ERROR_INFO_KEY;
 import static com.android.rkpdapp.ConfirmCertificates.HAL_INSTANCE_KEY;
@@ -35,11 +36,13 @@ import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.UnicodeString;
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.ConfirmCertificates;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.ConfirmCertificates.CertificateBundle;
 import com.android.rkpdapp.ConfirmCertificates.DerCertificateChains;
 import com.android.rkpdapp.ConfirmCertificates.Status;
 import com.android.rkpdapp.RkpdException;
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.Rule;
 import org.junit.Test;
@@ -56,6 +59,9 @@ public class ConfirmCertificatesTest {
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
+
     private static Map decodeCbor(byte[] encodedInfo) throws CborException {
         ByteArrayInputStream bais = new ByteArrayInputStream(encodedInfo);
         List<DataItem> dataItems = new CborDecoder(bais).decode();
@@ -71,7 +77,7 @@ public class ConfirmCertificatesTest {
             String stackTrace,
             byte[] payload,
             UnicodeString infoKey) {
-        assertThat(confirmCertificatesInfo.getKeys()).hasSize(2);
+        assertThat(confirmCertificatesInfo.getKeys()).hasSize(3);
         assertThat(
                         ((UnicodeString) confirmCertificatesInfo.get(HAL_INSTANCE_KEY))
                                 .getString())
@@ -105,7 +111,7 @@ public class ConfirmCertificatesTest {
             String stackTrace,
             List<byte[]> derCertChains,
             UnicodeString infoKey) {
-        assertThat(confirmCertificatesInfo.getKeys()).hasSize(2);
+        assertThat(confirmCertificatesInfo.getKeys()).hasSize(3);
         assertThat(((UnicodeString) confirmCertificatesInfo.get(HAL_INSTANCE_KEY))
                                 .getString())
                 .isEqualTo(halInstance);
@@ -140,7 +146,7 @@ public class ConfirmCertificatesTest {
         ConfirmCertificates success = ConfirmCertificates.createSuccess(null);
         byte[] encodedInfo = success.buildCborBytes();
         Map map = decodeCbor(encodedInfo);
-        assertThat(map.getKeys().size()).isEqualTo(1);
+        assertThat(map.getKeys().size()).isEqualTo(2);
         assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
                 .isEqualTo("unknown");
         assertThat(success.getType()).isEqualTo(Status.SUCCESS);
@@ -151,7 +157,7 @@ public class ConfirmCertificatesTest {
         ConfirmCertificates success = ConfirmCertificates.createSuccess("");
         byte[] encodedInfo = success.buildCborBytes();
         Map map = decodeCbor(encodedInfo);
-        assertThat(map.getKeys().size()).isEqualTo(1);
+        assertThat(map.getKeys().size()).isEqualTo(2);
         assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
                 .isEqualTo("unknown");
         assertThat(success.getType()).isEqualTo(Status.SUCCESS);
@@ -201,10 +207,11 @@ public class ConfirmCertificatesTest {
         byte[] encodedInfo = success.buildCborBytes();
 
         Map map = decodeCbor(encodedInfo);
-        assertThat(map.getKeys().size()).isEqualTo(1);
+        assertThat(map.getKeys().size()).isEqualTo(2);
         assertThat(((UnicodeString) map.get(new UnicodeString("instance"))).getString())
                 .isEqualTo(HAL_INSTANCE);
         assertThat(success.getType()).isEqualTo(Status.SUCCESS);
+        assertThat(map.get(ACTIVE_INSTRUMENTATION_TESTS_KEY)).isInstanceOf(Array.class);
     }
 
     @Test
@@ -350,5 +357,57 @@ public class ConfirmCertificatesTest {
         verifyCertificateInfoWithBundle(
                 map, HAL_INSTANCE, ERROR_REASON, null, PAYLOAD, WARNING_INFO_KEY);
         assertThat(warning.getType()).isEqualTo(Status.WARNING);
+    }
+
+    @Test
+    public void buildCborBytesWithActiveInstrumentationTests() throws RkpdException, CborException {
+        ConfirmCertificates success = ConfirmCertificates.createSuccess(HAL_INSTANCE);
+        byte[] encodedInfo = success.buildCborBytes();
+        Map map = decodeCbor(encodedInfo);
+        assertThat(map.getKeys().size()).isEqualTo(2);
+        assertThat(((UnicodeString) map.get(HAL_INSTANCE_KEY)).getString())
+                .isEqualTo(HAL_INSTANCE);
+        assertThat(success.getType()).isEqualTo(Status.SUCCESS);
+        assertThat(map.get(ACTIVE_INSTRUMENTATION_TESTS_KEY)).isInstanceOf(Array.class);
+        Array activeInstrumentationTests = (Array) map.get(ACTIVE_INSTRUMENTATION_TESTS_KEY);
+
+        // It's possible other tests are running and have added themselves to the global list,
+        // and it's not impossible for there to be more than the max (10). We can't check for
+        // our test deterministically, but we know for sure the list should be non-empty.
+        assertThat(activeInstrumentationTests.getDataItems()).isNotEmpty();
+    }
+
+    @Test
+    public void buildCborBytesWithActiveInstrumentationTestsServerConstraints()
+            throws RkpdException, CborException {
+
+        String longName = new String(new char[200]).replace('\0', 'A');
+        List<String> testNames = new ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            testNames.add(i + longName);
+        }
+
+        try {
+            for (String testName : testNames) {
+                ConfirmCertificates.addActiveInstrumentationTest(testName);
+            }
+
+            ConfirmCertificates success = ConfirmCertificates.createSuccess(HAL_INSTANCE);
+            byte[] encodedInfo = success.buildCborBytes();
+            Map map = decodeCbor(encodedInfo);
+
+            Array activeInstrumentationTests = (Array) map.get(ACTIVE_INSTRUMENTATION_TESTS_KEY);
+
+            assertThat(activeInstrumentationTests.getDataItems().size()).isEqualTo(10);
+
+            for (DataItem item : activeInstrumentationTests.getDataItems()) {
+                UnicodeString testName = (UnicodeString) item;
+                assertThat(testName.getString().length()).isAtMost(128);
+            }
+        } finally {
+            for (String testName : testNames) {
+                ConfirmCertificates.removeActiveInstrumentationTest(testName);
+            }
+        }
     }
 }

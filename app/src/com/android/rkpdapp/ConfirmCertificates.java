@@ -22,6 +22,8 @@ import co.nstant.in.cbor.model.UnicodeString;
 import com.android.rkpdapp.utils.CborUtils;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ConfirmCertificates {
     public static final UnicodeString HAL_INSTANCE_KEY = new UnicodeString("instance");
@@ -33,6 +35,9 @@ public class ConfirmCertificates {
     public static final UnicodeString CERTIFICATE_BUNDLE = new UnicodeString("certificate_bundle");
     public static final UnicodeString DER_CERTIFICATE_CHAINS =
             new UnicodeString("der_certificate_chains");
+    public static final UnicodeString ACTIVE_INSTRUMENTATION_TESTS_KEY =
+            new UnicodeString("active_instrumentation_tests");
+    private static final Set<String> sActiveInstrumentationTests = ConcurrentHashMap.newKeySet();
 
     public abstract static class Payload {
         private final UnicodeString label;
@@ -46,6 +51,7 @@ public class ConfirmCertificates {
         public UnicodeString getLabel() {
             return label;
         }
+
         public DataItem getValue() {
             return value;
         }
@@ -116,11 +122,7 @@ public class ConfirmCertificates {
 
     public static ConfirmCertificates createSuccess(String halInstance) {
         return new ConfirmCertificates(
-                halInstance,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty(),
-                Status.SUCCESS);
+                halInstance, Optional.empty(), Optional.empty(), Optional.empty(), Status.SUCCESS);
     }
 
     public static ConfirmCertificates create(
@@ -149,6 +151,19 @@ public class ConfirmCertificates {
             confirmCertificatesInfo.put(key, errorInfo);
         }
 
+        Array activeInstrumentationTests = new Array();
+        sActiveInstrumentationTests.stream()
+                .limit(10)
+                // These limits are defined by the server.
+                .map(s -> s.length() > 128 ? s.substring(0, 128) : s)
+                .map(UnicodeString::new)
+                .forEach(activeInstrumentationTests::add);
+
+        // Always include the active instrumentation tests even if empty. This makes tests
+        // more stable since they don't depend on the set of actively running tests.
+        confirmCertificatesInfo.put(
+                ACTIVE_INSTRUMENTATION_TESTS_KEY, activeInstrumentationTests);
+
         try {
             return CborUtils.encodeCbor(confirmCertificatesInfo);
         } catch (CborException e) {
@@ -161,5 +176,13 @@ public class ConfirmCertificates {
 
     public Status getType() {
         return status;
+    }
+
+    public static void addActiveInstrumentationTest(String testName) {
+        sActiveInstrumentationTests.add(testName);
+    }
+
+    public static void removeActiveInstrumentationTest(String testName) {
+        sActiveInstrumentationTests.remove(testName);
     }
 }
