@@ -25,24 +25,32 @@ import android.os.Build;
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import com.android.rkpd.flags.Flags;
+import com.android.rkpdapp.testutil.ActiveTestRule;
+import com.android.rkpdapp.utils.UnverifiedDeviceInfo;
+
 import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.MajorType;
 import co.nstant.in.cbor.model.Map;
 import co.nstant.in.cbor.model.SimpleValue;
 import co.nstant.in.cbor.model.UnicodeString;
-import com.android.rkpd.flags.Flags;
-import com.android.rkpdapp.utils.UnverifiedDeviceInfo;
-import java.util.Optional;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.Optional;
+
 @RunWith(AndroidJUnit4.class)
 public class UnverifiedDeviceInfoTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
     private Context mContext;

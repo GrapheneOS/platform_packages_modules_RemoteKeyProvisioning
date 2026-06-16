@@ -50,6 +50,7 @@ import com.android.rkpdapp.interfaces.ServiceManagerInterface;
 import com.android.rkpdapp.interfaces.SystemInterface;
 import com.android.rkpdapp.provisioner.PeriodicProvisioner;
 import com.android.rkpdapp.provisioner.Provisioner;
+import com.android.rkpdapp.testutil.ActiveTestRule;
 import com.android.rkpdapp.testutil.FakeRkpServer;
 import com.android.rkpdapp.testutil.SystemInterfaceSelector;
 import com.android.rkpdapp.testutil.SystemPropertySetter;
@@ -90,6 +91,8 @@ import java.util.concurrent.TimeUnit;
 
 @RunWith(Parameterized.class)
 public class KeystoreIntegrationTest {
+    @Rule
+    public final ActiveTestRule mActiveTestRule = new ActiveTestRule();
     private static final String TAG = "KeystoreIntegrationTest";
     // This is the SEQUENCE header and AlgorithmIdentifier that prefix the raw public key. This
     // lets us create DER-encoded SubjectPublicKeyInfo by concatenating the prefix with the raw key

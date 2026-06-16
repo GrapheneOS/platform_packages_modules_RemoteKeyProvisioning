@@ -17,12 +17,15 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-genrule {
-    name: "statslog-rkpd-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module rkpd " +
-        "--javaPackage com.android.rkpdapp.metrics --javaClass RkpdStatsLog",
-    out: ["com/android/rkpdapp/metrics/RkpdStatsLog.java"],
+java_stats_log_library {
+    name: "statslog-rkpd",
+    module_name: "rkpd",
+    package_name: "com.android.rkpdapp.metrics",
+    class_name: "RkpdStatsLog",
+    libs: ["framework-statsd.stubs.module_lib"],
+    sdk_version: "module_current",
+    min_sdk_version: "33",
+    apex_available: ["com.android.rkpd"],
 }
 
 aidl_interface {
@@ -81,10 +84,10 @@ android_app {
         "com.android.rkpdapp-aidl-java",
         "rkpd_aconfig_flags_lib",
         "rkp-util",
+        "statslog-rkpd",
     ],
     resource_dirs: ["res"],
     srcs: [
-        ":statslog-rkpd-java-gen",
         "src/**/*.java",
     ],
     plugins: [
