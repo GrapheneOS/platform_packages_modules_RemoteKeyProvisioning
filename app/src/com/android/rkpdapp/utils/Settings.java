@@ -21,9 +21,11 @@ import android.content.SharedPreferences;
 import android.os.Process;
 import android.os.SystemProperties;
 import android.util.Log;
+
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.GeekResponse;
 import com.android.rkpdapp.database.InstantConverter;
+
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.time.Duration;
@@ -48,8 +50,8 @@ public class Settings {
     public static final int EXTRA_SIGNED_KEYS_AVAILABLE_DEFAULT = 6;
     // Check for expiring certs in the next 3 days
     public static final int EXPIRING_BY_MS_DEFAULT = 1000 * 60 * 60 * 24 * 3;
-    // Limit data consumption from failures within a window of time to 1 MB.
-    public static final int FAILURE_DATA_USAGE_MAX = 1024 * 1024;
+    // Limit data consumption from failures within a window of time to 2 MB.
+    public static final int FAILURE_DATA_USAGE_MAX = 2 * 1024 * 1024;
     public static final Duration FAILURE_DATA_USAGE_WINDOW = Duration.ofDays(1);
     public static final int MAX_REQUEST_TIME_MS_DEFAULT = 20000;
     public static final int NO_TIME_PROVIDED = -1;

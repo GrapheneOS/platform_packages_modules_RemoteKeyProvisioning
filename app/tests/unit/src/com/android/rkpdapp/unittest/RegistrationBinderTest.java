@@ -288,9 +288,9 @@ public class RegistrationBinderTest {
             case NO_NETWORK_CONNECTIVITY:
                 return IGetKeyCallback.Error.ERROR_PENDING_INTERNET_CONNECTIVITY;
             case DEVICE_NOT_REGISTERED:
+            case HTTP_CLIENT_ERROR:
                 return IGetKeyCallback.Error.ERROR_PERMANENT;
             case NETWORK_COMMUNICATION_ERROR:
-            case HTTP_CLIENT_ERROR:
             case HTTP_SERVER_ERROR:
             case HTTP_UNKNOWN_ERROR:
             case INTERNAL_ERROR:

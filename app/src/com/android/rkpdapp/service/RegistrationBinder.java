@@ -22,8 +22,9 @@ import android.os.RemoteException;
 import android.os.ServiceSpecificException;
 import android.os.Trace;
 import android.util.Log;
+
 import androidx.annotation.GuardedBy;
-import co.nstant.in.cbor.CborException;
+
 import com.android.rkpdapp.GeekResponse;
 import com.android.rkpdapp.IGetKeyCallback;
 import com.android.rkpdapp.IRegistration;
@@ -39,6 +40,9 @@ import com.android.rkpdapp.metrics.ProvisioningAttempt;
 import com.android.rkpdapp.metrics.RkpdClientOperation;
 import com.android.rkpdapp.provisioner.Provisioner;
 import com.android.rkpdapp.utils.Settings;
+
+import co.nstant.in.cbor.CborException;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -297,6 +301,7 @@ public final class RegistrationBinder extends IRegistration.Stub {
                 return IGetKeyCallback.Error.ERROR_PENDING_INTERNET_CONNECTIVITY;
 
             case DEVICE_NOT_REGISTERED:
+            case HTTP_CLIENT_ERROR:
                 metric.setResult(RkpdClientOperation.Result.ERROR_PERMANENT);
                 return IGetKeyCallback.Error.ERROR_PERMANENT;
 
@@ -305,7 +310,6 @@ public final class RegistrationBinder extends IRegistration.Stub {
                 return IGetKeyCallback.Error.ERROR_UNKNOWN;
 
             case NETWORK_COMMUNICATION_ERROR:
-            case HTTP_CLIENT_ERROR:
             case HTTP_SERVER_ERROR:
             case HTTP_UNKNOWN_ERROR:
             default:
