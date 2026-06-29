@@ -26,6 +26,7 @@ java_library {
         "androidx.test.rules",
         "libnanohttpd",
         "libprotobuf-java-lite",
+        "mockito",
         "truth",
     ],
     plugins: [

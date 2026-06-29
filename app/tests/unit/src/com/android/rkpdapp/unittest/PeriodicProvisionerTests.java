@@ -17,6 +17,7 @@
 package com.android.rkpdapp.unittest;
 
 import static com.google.common.truth.Truth.assertThat;
+
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -29,6 +30,7 @@ import android.platform.test.annotations.RequiresFlagsDisabled;
 import android.platform.test.annotations.RequiresFlagsEnabled;
 import android.platform.test.flag.junit.CheckFlagsRule;
 import android.platform.test.flag.junit.DeviceFlagsValueProvider;
+
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.work.Configuration;
@@ -38,8 +40,7 @@ import androidx.work.WorkManager;
 import androidx.work.testing.SynchronousExecutor;
 import androidx.work.testing.TestWorkerBuilder;
 import androidx.work.testing.WorkManagerTestInitHelper;
-import co.nstant.in.cbor.CborException;
-import co.nstant.in.cbor.model.Array;
+
 import com.android.rkpd.flags.Flags;
 import com.android.rkpdapp.BootReceiver;
 import com.android.rkpdapp.database.ProvisionedKey;
@@ -52,64 +53,65 @@ import com.android.rkpdapp.provisioner.PeriodicProvisioner;
 import com.android.rkpdapp.service.RegistrationBinder;
 import com.android.rkpdapp.testutil.FakeRkpServer;
 import com.android.rkpdapp.testutil.SystemPropertySetter;
+import com.android.rkpdapp.testutil.TestContextUtil;
 import com.android.rkpdapp.utils.Settings;
+
+import co.nstant.in.cbor.CborException;
+import co.nstant.in.cbor.model.Array;
+
+import org.junit.After;
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
-import org.junit.After;
-import org.junit.Assume;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Rule;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.mockito.Mockito;
 
 @RunWith(AndroidJUnit4.class)
 public class PeriodicProvisionerTests {
-    private static final RkpKey FAKE_RKP_KEY = new RkpKey(new byte[1], new byte[2], new Array(),
-            "fake-hal", new byte[3]);
+    private static final RkpKey FAKE_RKP_KEY =
+            new RkpKey(new byte[1], new byte[2], new Array(), "fake-hal", new byte[3]);
 
-    private static Context sContext;
+    private Context mContext;
     private PeriodicProvisioner mProvisioner;
 
     @Rule
     public final CheckFlagsRule mCheckFlagsRule = DeviceFlagsValueProvider.createCheckFlagsRule();
 
-    @BeforeClass
-    public static void init() {
-        sContext = Mockito.spy(ApplicationProvider.getApplicationContext());
-    }
-
     @Before
     public void setUp() {
+        mContext =
+                TestContextUtil.createIsolatedContext(ApplicationProvider.getApplicationContext());
         Assume.assumeFalse(Settings.getDefaultUrl().isEmpty());
 
-        RkpdDatabase.getDatabase(sContext).provisionedKeyDao().deleteAllKeys();
-        mProvisioner = TestWorkerBuilder.from(
-                sContext,
-                PeriodicProvisioner.class,
-                Executors.newSingleThreadExecutor()).build();
+        RkpdDatabase.getDatabase(mContext).provisionedKeyDao().deleteAllKeys();
+        mProvisioner =
+                TestWorkerBuilder.from(
+                                mContext,
+                                PeriodicProvisioner.class,
+                                Executors.newSingleThreadExecutor())
+                        .build();
 
-        Configuration config = new Configuration.Builder()
-                .setExecutor(new SynchronousExecutor())
-                .build();
-        WorkManagerTestInitHelper.initializeTestWorkManager(sContext, config);
-        Settings.clearPreferences(sContext);
-        Utils.mockConnectivityState(sContext, Utils.ConnectivityState.CONNECTED);
+        Configuration config =
+                new Configuration.Builder().setExecutor(new SynchronousExecutor()).build();
+        WorkManagerTestInitHelper.initializeTestWorkManager(mContext, config);
+        Utils.mockConnectivityState(mContext, Utils.ConnectivityState.CONNECTED);
     }
 
     @After
     public void tearDown() {
-        RkpdDatabase.getDatabase(sContext).provisionedKeyDao().deleteAllKeys();
+        RkpdDatabase.getDatabase(mContext).provisionedKeyDao().deleteAllKeys();
         ServiceManagerInterface.setInstances(null);
-        Settings.clearPreferences(sContext);
+        TestContextUtil.cleanUp(ApplicationProvider.getApplicationContext());
     }
 
     private WorkInfo getProvisionerWorkInfo() throws ExecutionException, InterruptedException {
-        WorkManager workManager = WorkManager.getInstance(sContext);
+        WorkManager workManager = WorkManager.getInstance(mContext);
         List<WorkInfo> infos = workManager.getWorkInfosForUniqueWork(
                 PeriodicProvisioner.UNIQUE_WORK_NAME).get();
         assertThat(infos.size()).isEqualTo(1);
@@ -119,20 +121,20 @@ public class PeriodicProvisionerTests {
     @Test
     public void provisionWithNoHals() throws Exception {
         // setup work with boot receiver
-        new BootReceiver().onReceive(sContext, null);
+        new BootReceiver().onReceive(mContext, null);
 
         WorkInfo worker = getProvisionerWorkInfo();
         assertThat(worker.getState()).isEqualTo(WorkInfo.State.ENQUEUED);
 
         ServiceManagerInterface.setInstances(new SystemInterface[0]);
-        WorkManagerTestInitHelper.getTestDriver(sContext).setAllConstraintsMet(worker.getId());
+        WorkManagerTestInitHelper.getTestDriver(mContext).setAllConstraintsMet(worker.getId());
 
         // the worker should uninstall itself once it realizes it's not needed on this system
         worker = getProvisionerWorkInfo();
         assertThat(worker.getState()).isEqualTo(WorkInfo.State.CANCELLED);
 
         // verify the worker doesn't run again
-        WorkManagerTestInitHelper.getTestDriver(sContext).setAllConstraintsMet(worker.getId());
+        WorkManagerTestInitHelper.getTestDriver(mContext).setAllConstraintsMet(worker.getId());
         worker = getProvisionerWorkInfo();
         assertThat(worker.getState()).isEqualTo(WorkInfo.State.CANCELLED);
     }
@@ -140,14 +142,14 @@ public class PeriodicProvisionerTests {
     @Test
     public void provisionWithNoHostNameWithoutServerUrl() throws Exception {
         // setup work with boot receiver
-        new BootReceiver().onReceive(sContext, null);
+        new BootReceiver().onReceive(mContext, null);
 
         try (SystemPropertySetter ignored = SystemPropertySetter.setHostname("")) {
             SystemInterface mockHal = mock(SystemInterface.class);
             ServiceManagerInterface.setInstances(new SystemInterface[]{mockHal});
 
             WorkInfo worker = getProvisionerWorkInfo();
-            WorkManagerTestInitHelper.getTestDriver(sContext).setAllConstraintsMet(worker.getId());
+            WorkManagerTestInitHelper.getTestDriver(mContext).setAllConstraintsMet(worker.getId());
         }
 
         WorkInfo worker = getProvisionerWorkInfo();
@@ -157,16 +159,16 @@ public class PeriodicProvisionerTests {
     @Test
     public void provisionWithNoHostNameWithServerUrl() throws Exception {
         // setup work with boot receiver
-        new BootReceiver().onReceive(sContext, null);
+        new BootReceiver().onReceive(mContext, null);
 
         try (SystemPropertySetter ignored = SystemPropertySetter.setHostname("")) {
             SystemInterface mockHal = mock(SystemInterface.class);
             ServiceManagerInterface.setInstances(new SystemInterface[]{mockHal});
-            Settings.setDeviceConfig(sContext, Settings.EXTRA_SIGNED_KEYS_AVAILABLE_DEFAULT,
+            Settings.setDeviceConfig(mContext, Settings.EXTRA_SIGNED_KEYS_AVAILABLE_DEFAULT,
                     Duration.ofDays(3), "https://notsure.whetherthisworks.combutjustincase");
 
             WorkInfo worker = getProvisionerWorkInfo();
-            WorkManagerTestInitHelper.getTestDriver(sContext).setAllConstraintsMet(worker.getId());
+            WorkManagerTestInitHelper.getTestDriver(mContext).setAllConstraintsMet(worker.getId());
         }
 
         WorkInfo worker = getProvisionerWorkInfo();
@@ -221,7 +223,7 @@ public class PeriodicProvisionerTests {
                 FakeRkpServer.Response.INTERNAL_ERROR,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
             saveUrlInSettings(fakeRkpServer);
-            Settings.setMaxRequestTime(sContext, 100);
+            Settings.setMaxRequestTime(mContext, 100);
             SystemInterface mockHal = mock(SystemInterface.class);
             ServiceManagerInterface.setInstances(new SystemInterface[]{mockHal});
             assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.failure());
@@ -233,7 +235,7 @@ public class PeriodicProvisionerTests {
 
     @Test
     public void fetchEekDisablesRkp() throws Exception {
-        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
+        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(mContext).provisionedKeyDao();
         ProvisionedKey fakeKey = new ProvisionedKey(new byte[42], "fake-irpc", new byte[3],
                 new byte[2], Instant.now().plusSeconds(120));
         dao.insertKeys(List.of(fakeKey));
@@ -258,7 +260,7 @@ public class PeriodicProvisionerTests {
     @Test
     @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisioningExpiresOldKeys_withoutReportDeviceReset() throws Exception {
-        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
+        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(mContext).provisionedKeyDao();
         ProvisionedKey oldKey =
                 new ProvisionedKey(
                         new byte[1],
@@ -300,7 +302,7 @@ public class PeriodicProvisionerTests {
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
     public void provisioningExpiresOldKeys() throws Exception {
-        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(sContext).provisionedKeyDao();
+        ProvisionedKeyDao dao = RkpdDatabase.getDatabase(mContext).provisionedKeyDao();
         ProvisionedKey oldKey = new ProvisionedKey(new byte[1], "test-irpc", new byte[2],
                 new byte[3],
                 Instant.now().minus(RegistrationBinder.MIN_KEY_LIFETIME.multipliedBy(2)));
@@ -460,6 +462,6 @@ public class PeriodicProvisionerTests {
     }
 
     private void saveUrlInSettings(FakeRkpServer server) {
-        Settings.setDeviceConfig(sContext, 1, Duration.ofSeconds(10), server.getUrl());
+        Settings.setDeviceConfig(mContext, 1, Duration.ofSeconds(10), server.getUrl());
     }
 }
