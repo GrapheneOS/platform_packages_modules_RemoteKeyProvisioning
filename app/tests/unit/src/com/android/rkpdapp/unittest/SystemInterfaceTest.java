@@ -33,6 +33,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.content.Context;
 import android.hardware.security.keymint.DeviceInfo;
 import android.hardware.security.keymint.IRemotelyProvisionedComponent;
 import android.hardware.security.keymint.MacedPublicKey;
@@ -249,8 +250,9 @@ public class SystemInterfaceTest {
                 mockSystemInterface(
                         GeekResponse.EC_CURVE_P256, INTERFACE_VERSION_V2, mockedComponent);
 
+        Context context = ApplicationProvider.getApplicationContext();
         ProvisioningAttempt metrics = ProvisioningAttempt.createOutOfKeysAttemptMetrics(
-                ApplicationProvider.getApplicationContext(), SERVICE);
+                context, SERVICE);
         KeyPair eekEcdsaKeyPair = generateEcdsaKeyPair();
         ECPublicKey eekPubKey = (ECPublicKey) eekEcdsaKeyPair.getPublic();
         byte[] eekPub = Utils.getBytesFromP256PublicKey(eekPubKey);
@@ -260,7 +262,8 @@ public class SystemInterfaceTest {
         geekResponse.addGeek(GeekResponse.EC_CURVE_P256, eekChain);
         geekResponse.setChallenge(new byte[]{0x02});
 
-        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>());
+        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>(),
+                context);
         assertThat(csrTag).isNotEmpty();
         verify(mockedComponent, times(1)).generateCertificateRequest(anyBoolean(),
                 any(MacedPublicKey[].class), any(byte[].class), any(byte[].class),
@@ -276,8 +279,9 @@ public class SystemInterfaceTest {
                 mockSystemInterface(
                         GeekResponse.EC_CURVE_25519, INTERFACE_VERSION_V2, mockedComponent);
 
+        Context context = ApplicationProvider.getApplicationContext();
         ProvisioningAttempt metrics = ProvisioningAttempt.createOutOfKeysAttemptMetrics(
-                ApplicationProvider.getApplicationContext(), SERVICE);
+                context, SERVICE);
         GeekResponse geekResponse = new GeekResponse();
         byte[] eekPub = new byte[32];
         new Random().nextBytes(eekPub);
@@ -286,7 +290,8 @@ public class SystemInterfaceTest {
         geekResponse.addGeek(GeekResponse.EC_CURVE_25519, eekChain);
         geekResponse.setChallenge(new byte[]{0x02});
 
-        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>());
+        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>(),
+                context);
         assertThat(csrTag).isNotEmpty();
         verify(mockedComponent, times(1)).generateCertificateRequest(anyBoolean(),
                 any(MacedPublicKey[].class), any(byte[].class), any(byte[].class),
@@ -302,12 +307,14 @@ public class SystemInterfaceTest {
                 mockSystemInterface(
                         GeekResponse.EC_CURVE_25519, INTERFACE_VERSION_V3, mockedComponent);
 
+        Context context = ApplicationProvider.getApplicationContext();
         ProvisioningAttempt metrics = ProvisioningAttempt.createOutOfKeysAttemptMetrics(
-                ApplicationProvider.getApplicationContext(), SERVICE);
+                context, SERVICE);
         GeekResponse geekResponse = new GeekResponse();
         geekResponse.setChallenge(new byte[]{0x02});
 
-        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>());
+        byte[] csrTag = systemInterface.generateCsr(metrics, geekResponse, new ArrayList<>(),
+                context);
         assertThat(csrTag).isNotEmpty();
         verify(mockedComponent, never()).generateCertificateRequest(anyBoolean(),
                 any(MacedPublicKey[].class), any(byte[].class), any(byte[].class),
