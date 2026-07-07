@@ -334,7 +334,8 @@ public class PeriodicProvisionerTests {
     }
 
     @Test
-    public void provisionTwoHalsBothFail() throws Exception {
+    @RequiresFlagsDisabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsBothFail_reportDeviceResetDisabled() throws Exception {
         try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
                 FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
                 FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
@@ -354,6 +355,31 @@ public class PeriodicProvisionerTests {
 
             verify(firstHal, never()).generateCsr(any(), any(), any());
             verify(secondHal, never()).generateCsr(any(), any(), any());
+        }
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_REPORT_DEVICE_RESET)
+    public void provisionTwoHalsBothFail_reportDeviceResetEnabled() throws Exception {
+        try (FakeRkpServer fakeRkpServer = new FakeRkpServer(
+                FakeRkpServer.Response.FETCH_EEK_OK_WITH_URL,
+                FakeRkpServer.Response.SIGN_CERTS_OK_VALID_CBOR)) {
+            saveUrlInSettings(fakeRkpServer);
+            SystemInterface firstHal = mock(SystemInterface.class);
+            doReturn("first").when(firstHal).getServiceName();
+            doReturn(20).when(firstHal).getBatchSize();
+            doThrow(new CborException("first hal failed")).when(firstHal).generateKey(any());
+
+            SystemInterface secondHal = mock(SystemInterface.class);
+            doReturn("second").when(secondHal).getServiceName();
+            doReturn(20).when(secondHal).getBatchSize();
+            doThrow(new CborException("second hal failed")).when(secondHal).generateKey(any());
+
+            ServiceManagerInterface.setInstances(new SystemInterface[]{firstHal, secondHal});
+            assertThat(mProvisioner.doWork()).isEqualTo(ListenableWorker.Result.failure());
+
+            verify(firstHal, never()).generateCsr(any(), any(), any(), any());
+            verify(secondHal, never()).generateCsr(any(), any(), any(), any());
         }
     }
 
