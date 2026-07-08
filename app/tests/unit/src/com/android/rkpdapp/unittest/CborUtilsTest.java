@@ -251,7 +251,7 @@ public class CborUtilsTest {
                     info.get(new UnicodeString("id")));
             assertEquals(new UnicodeString(hostname),
                     info.get(new UnicodeString("default_hostname")));
-            assertVersionStartsWithCompileSdk(info, context);
+            assertApexVersionIsCorrectlySet(info);
         }
     }
 
@@ -267,12 +267,14 @@ public class CborUtilsTest {
             Map info = (Map) dataItem;
 
             assertEquals(3, info.getKeys().size());
-            assertEquals(new UnicodeString(Build.FINGERPRINT),
+            assertEquals(
+                    new UnicodeString(Build.FINGERPRINT),
                     info.get(new UnicodeString("fingerprint")));
-            assertEquals(new UnsignedInteger(Settings.getId(context)),
+            assertEquals(
+                    new UnsignedInteger(Settings.getId(context)),
                     info.get(new UnicodeString("id")));
             assertNull(info.get(new UnicodeString("default_hostname")));
-            assertVersionStartsWithCompileSdk(info, context);
+            assertApexVersionIsCorrectlySet(info);
         }
     }
 
@@ -299,6 +301,7 @@ public class CborUtilsTest {
 
     @Test
     public void testBuildProvisioningInfo_noRkpdInPackageName() throws Exception {
+        // We expect this package name should trigger the fallback to compile SDK version
         Context context = spy(ApplicationProvider.getApplicationContext());
         doReturn("com.example.app").when(context).getPackageName();
 
@@ -307,7 +310,12 @@ public class CborUtilsTest {
         DataItem dataItem = new CborDecoder(new ByteArrayInputStream(cbor)).decode().get(0);
         Map info = (Map) dataItem;
 
-        assertVersionStartsWithCompileSdk(info, context);
+        long version =
+                ((UnsignedInteger) info.get(new UnicodeString("version")))
+                        .getValue()
+                        .longValue();
+        long compileSdk = context.getApplicationInfo().compileSdkVersion;
+        assertEquals(compileSdk * 10_000_000L, version);
     }
 
     @Test
@@ -331,12 +339,13 @@ public class CborUtilsTest {
         assertEquals(new UnsignedInteger(99), info.get(new UnicodeString("version")));
     }
 
-    private void assertVersionStartsWithCompileSdk(Map provisioningInfo, Context context) {
+    private void assertApexVersionIsCorrectlySet(Map provisioningInfo) {
         long version =
                 ((UnsignedInteger) provisioningInfo.get(new UnicodeString("version")))
                         .getValue()
                         .longValue();
-        assertThat((int) (version / 10_000_000L))
-                .isEqualTo(context.getApplicationInfo().compileSdkVersion);
+        // We expect the version to be 9 or 10 digits long.
+        assertThat(version).isAtLeast(100_000_000L);
+        assertThat(version).isLessThan(10_000_000_000L);
     }
 }
