@@ -24,8 +24,6 @@ java_test_host {
         "device-tests",
     ],
     libs: [
-        "compatibility-host-util",
-        "core_cts_test_resources",
         "cts-tradefed",
         "host-libprotobuf-java-full",
         "platformprotos",
